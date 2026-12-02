@@ -67,10 +67,12 @@ class CheckTests(unittest.TestCase):
 
     def test_ready_machine(self):
         results = self.run_checks([SUDO, PTP, DRIVER])
-        # Person masks are optional; without SPLATRIG_TORCH_PYTHON they only warn.
-        self.assertTrue(all(c.level == "ok" for c in results if c.name != "Person masks"),
+        # Person masks and pose refinement are optional; missing, they only warn.
+        optional = ("Person masks", "Pose refinement")
+        self.assertTrue(all(c.level == "ok" for c in results if c.name not in optional),
                         format_checks(results))
         self.assertEqual([c.level for c in results if c.name == "Person masks"], ["warn"])
+        self.assertEqual(len([c for c in results if c.name == "Pose refinement"]), 1)
         found = {c.name: c.detail for c in results}
         self.assertIn("172.24.132.51", found["MAX2"])
         self.assertIn("reused", found["Livox driver process"])
