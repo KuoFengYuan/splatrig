@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import time
 
 from .clock import Clock
 from .export import new_output
@@ -246,7 +247,13 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
     from .selfmask import any_rule, estimate, in_bins, rig_rule, write_masks
     from .session import VoxelBudget, prepare
 
+    timing, clock_started = {}, [None, time.monotonic()]
+
     def step(name):
+        now = time.monotonic()
+        if clock_started[0] is not None:
+            timing[clock_started[0]] = round(now - clock_started[1], 1)
+        clock_started[:] = [name, now]
         if progress:
             progress(name)
 
@@ -428,6 +435,8 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
                    "reasons": [poses,
                                f"camera clock from {method}; exposure timing not verified"],
                    "steps": steps}
+        step(None)  # closes the last stage's timer
+        summary["seconds_by_stage"] = timing
         write_json(work / "process.json", summary)
     except BaseException:
         work.rename(output.with_name(f".{output.name}-failed"))

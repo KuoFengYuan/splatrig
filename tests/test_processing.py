@@ -308,3 +308,32 @@ class EndpointTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VoxelizeTests(unittest.TestCase):
+    def test_parallel_voxels_match_the_sequential_pass(self):
+        import math
+        import random
+        from splatrig.geometry import Pose, Trajectory
+        from splatrig.pointlog import PointLogWriter
+        from splatrig.session import voxelize_parallel
+        random.seed(3)
+        trajectory = Trajectory([{"timestamp_ns": i * 100_000_000, "revision": 1,
+                                  **Pose((0.1 * i, 0.02 * i, 0), (math.cos(0.05 * i), 0, 0,
+                                                                   math.sin(0.05 * i))).to_dict()}
+                                 for i in range(21)])
+        T = Pose((0.01, 0.0, -0.05), (1, 0, 0, 0))
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "points.bin"
+            with PointLogWriter(path, {"frame": "lidar"}) as writer:
+                for i in range(5000):  # repeated voxels, and ties in distance
+                    writer.write(i * 400_000, random.choice([1.0, 2.0]), random.uniform(-1, 1),
+                                 random.uniform(-0.2, 0.2), 10, 0, 0)
+            one, count = voxelize_parallel(path, trajectory, T, 0.05, workers=1)
+            many, _ = voxelize_parallel(path, trajectory, T, 0.05, workers=3, min_parallel=0)
+        self.assertEqual(count, 5000)
+        self.assertEqual(list(one), list(many))  # same voxels, same order
+        for a, b in zip(one.values(), many.values()):
+            self.assertEqual(a[3:], b[3:])  # counts, colours, closest return and its time
+            for x, y in zip(a[:3], b[:3]):
+                self.assertAlmostEqual(x, y, places=9)

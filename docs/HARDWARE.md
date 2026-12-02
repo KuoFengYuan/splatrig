@@ -439,6 +439,21 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
 
 ### Dataset quality steps
 
+- **Speed.** `process.json` records the seconds of each stage
+  (`seconds_by_stage`). Several stages run on several cores with the same
+  output:
+  - Views: one ffmpeg per panorama, several at once. Sampled images were
+    byte-identical to the sequential run.
+  - LiDAR voxel map: the point log is split by record and merged in order.
+    Voxels, order, counts, colours and closest-return times were identical; centroids
+    differed by 3e-15 m.
+  - COLMAP pair visibility: views on several processes.
+  - SAM: skipped for images with no person box and no operator place.
+  - On the 37 s scan of 2026-12-02 (30 panoramas, 240 views):
+    - cutting views went from 89 s to 19 s;
+    - the voxel map from 36 s to 5 s;
+    - choosing pairs from 14 s to 3 s.
+
 - **Frame choice.** Frames are chosen along the GLIM trajectory, not every Nth frame.
   A frame is due once the rig moved 0.15 m (`--spacing`) or turned 10°
   (`--spacing-deg`) since the last one. Of the frames in the next 0.5 s, the one

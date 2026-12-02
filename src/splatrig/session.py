@@ -125,6 +125,86 @@ class VoxelBudget(ValueError):
     """The occupied-voxel budget was reached; nothing was discarded silently."""
 
 
+_VOXEL_JOB = {}
+
+
+def _accumulate(voxels, timestamp, xyz, rgb, pose_at, T_rig_lidar, voxel_size):
+    """Add one return to its voxel: sums of position and colour, count, and the
+    time of the return closest to the sensor (strictly closer wins, so the first)."""
+    point = pose_at(timestamp).compose(T_rig_lidar).transform(xyz)
+    key = tuple(math.floor(v / voxel_size) for v in point)
+    total = voxels.get(key)
+    if total is None:
+        total = voxels[key] = [0.0, 0.0, 0.0, 0, 0, 0, 0, math.inf, timestamp]
+    for i, value in enumerate((*point, *rgb)):
+        total[i] += value
+    total[6] += 1
+    reach = xyz[0] * xyz[0] + xyz[1] * xyz[1] + xyz[2] * xyz[2]
+    if reach < total[7]:
+        total[7], total[8] = reach, timestamp
+
+
+def _voxel_range(bounds):
+    """Voxels of the point records [first, last) of the shared job (a worker)."""
+    from .pointlog import RECORD
+    first, last = bounds
+    job = _VOXEL_JOB
+    voxels = {}
+    with job["path"].open("rb") as stream:
+        stream.seek(job["start"] + first * RECORD.size)
+        remaining = last - first
+        while remaining:
+            block = stream.read(RECORD.size * min(remaining, 65536))
+            remaining -= len(block) // RECORD.size
+            for timestamp, x, y, z, *_ in RECORD.iter_unpack(block):
+                _accumulate(voxels, nanoseconds(timestamp), vector((x, y, z), 3), DEFAULT_RGB,
+                            job["trajectory"].at, job["T_rig_lidar"], job["voxel_size"])
+    return voxels
+
+
+def voxelize_parallel(path: Path, trajectory, T_rig_lidar, voxel_size, workers=None,
+                      min_parallel=200_000):
+    """Voxel sums of a binary point log on several processes, merged in record order.
+
+    Each record is handled exactly as in the sequential loop; merging in order keeps
+    the voxel order and the closest-return tie rule. Only the order of the
+    floating-point additions differs (about 1e-12 m).
+    """
+    import multiprocessing
+    import os
+    from .pointlog import read_header
+    _, start, count = read_header(path)
+    workers = workers or min(16, os.cpu_count() or 1)
+    if workers < 2 or count < min_parallel:
+        bounds = [(0, count)]
+        workers = 1
+    else:
+        step = -(-count // (4 * workers))
+        bounds = [(first, min(count, first + step)) for first in range(0, count, step)]
+    _VOXEL_JOB.update(path=path, start=start, trajectory=trajectory,
+                      T_rig_lidar=T_rig_lidar, voxel_size=voxel_size)
+    try:
+        if workers == 1:
+            parts = [_voxel_range(b) for b in bounds]
+        else:
+            with multiprocessing.get_context("fork").Pool(workers) as pool:
+                parts = pool.map(_voxel_range, bounds)
+    finally:
+        _VOXEL_JOB.clear()
+    voxels = {}
+    for part in parts:
+        for key, total in part.items():
+            current = voxels.get(key)
+            if current is None:
+                voxels[key] = total
+                continue
+            for i in range(7):
+                current[i] += total[i]
+            if total[7] < current[7]:
+                current[7], current[8] = total[7], total[8]
+    return voxels, count
+
+
 def prepare(root: Path, *, allow_provisional=False, voxel_size=0.05,
             max_voxels=1_000_000) -> Prepared:
     root = root.resolve()
@@ -188,8 +268,15 @@ def prepare(root: Path, *, allow_provisional=False, voxel_size=0.05,
     if not frames:
         raise ValueError("Session has no image frames")
     frames.sort(key=lambda f: (f["reference_timestamp_ns"], f["id"]))
-    voxels, raw_count = {}, 0
-    for timestamp, xyz, rgb in point_samples(root):
+    binary = root / "points.bin"
+    if binary.exists() and not (root / "points.jsonl").exists():
+        voxels, raw_count = voxelize_parallel(binary, trajectory, T_rig_lidar, voxel_size)
+        if len(voxels) > max_voxels:
+            raise VoxelBudget("Voxel budget reached; increase voxel size or max_voxels")
+        samples = ()
+    else:
+        voxels, raw_count, samples = {}, 0, point_samples(root)
+    for timestamp, xyz, rgb in samples:
         pose = trajectory.at(timestamp)
         point = pose.compose(T_rig_lidar).transform(xyz)
         key = tuple(math.floor(v / voxel_size) for v in point)

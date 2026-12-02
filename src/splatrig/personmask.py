@@ -158,13 +158,13 @@ def main(argv=None) -> int:
     for record in records:
         core, zone = zone_of[record["camera_id"]]
         name = Path(record["image_path"]).name
-        if sam is None and not zone.any():
+        if not zone.any() and (sam is None or not boxes[name]):
             continue
         target = folder / name
         keep = decode_png(torch.frombuffer(bytearray(target.read_bytes()), dtype=torch.uint8),
                           ImageReadMode.GRAY)[0].to(device)
         add = zone.clone()
-        if sam is not None:
+        if sam is not None and (boxes[name] or core.any()):  # nothing to outline otherwise
             image = read_image(str(args.dataset / "images" / name), ImageReadMode.RGB)
             outline, accepted = sam_people(sam, image, boxes[name], core)
             add |= outline.to(device)

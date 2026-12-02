@@ -161,6 +161,30 @@ def visible_points(points, T_world_camera: Pose, size, params, cell_px=CELL_PX,
     return {index for cell, zc, index in hits if zc <= nearest[cell] * (1 + depth_band)}
 
 
+_SHARED = {}
+
+
+def _visible(job):
+    pose, size, params = job
+    return visible_points(_SHARED["points"], pose, size, params)
+
+
+def visible_by_view(points, poses, size, params, workers=None):
+    """visible_points for every pose, on several processes when there are many."""
+    import os
+    workers = workers or min(16, os.cpu_count() or 1)
+    jobs = [(pose, size, params) for pose in poses]
+    if workers < 2 or len(poses) < 32:
+        return [visible_points(points, pose, size, params) for pose in poses]
+    import multiprocessing
+    _SHARED["points"] = points  # inherited by the forked workers, not pickled per job
+    try:
+        with multiprocessing.get_context("fork").Pool(workers) as pool:
+            return pool.map(_visible, jobs, chunksize=max(1, len(jobs) // (4 * workers)))
+    finally:
+        _SHARED.clear()
+
+
 def select_pairs(views, points, size, params, *, top=TOP_PAIRS,
                  neighbours=NEIGHBOUR_FRAMES, max_points=40_000):
     """Matching pairs from the prior poses and the LiDAR map.
@@ -172,7 +196,7 @@ def select_pairs(views, points, size, params, *, top=TOP_PAIRS,
     """
     stride = max(1, len(points) // max_points)
     sample = points[::stride]
-    seen = [visible_points(sample, pose, size, params) for _, _, _, pose in views]
+    seen = visible_by_view(sample, [pose for _, _, _, pose in views], size, params)
     owners = {}
     for image, indices in enumerate(seen):
         for index in indices:
