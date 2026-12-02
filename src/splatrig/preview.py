@@ -55,9 +55,21 @@ def fields_of_view(dataset: Path) -> dict:
     return found
 
 
+def view_names(dataset: Path) -> dict:
+    """camera_id -> view name ("front", "back-left", ...) from process.json, if any."""
+    try:
+        report = json.loads((dataset.parent / "process.json").read_text(encoding="utf-8"))
+        views = report["steps"]["views"]["views"]
+        return {index: view["name"] for index, view in enumerate(views, 1)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
 def cameras(dataset: Path) -> list[dict]:
-    """Each image's camera center, viewing direction, image-up and field of view."""
+    """Each image's camera center, viewing direction, image-up and field of view, with
+    the capture position (panorama) it belongs to and its view name when known."""
     fov = fields_of_view(dataset)
+    names = view_names(dataset)
     found = []
     with (dataset / "image-poses.jsonl").open(encoding="utf-8") as stream:
         for line in stream:
@@ -71,7 +83,9 @@ def cameras(dataset: Path) -> list[dict]:
                           "center": [round(v, 4) for v in pose.translation],
                           "forward": [round(v, 4) for v in rotate(q, (0.0, 0.0, 1.0))],
                           "up": [round(-v, 4) for v in rotate(q, (0.0, 1.0, 0.0))],
-                          "fov_deg": fov.get(record["camera_id"])})
+                          "fov_deg": fov.get(record["camera_id"]),
+                          "position": record.get("source_panorama_path") or record["image_path"],
+                          "view": names.get(record["camera_id"])})
     return found
 
 

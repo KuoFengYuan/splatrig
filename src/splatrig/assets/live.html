@@ -158,16 +158,27 @@ details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid
 .rename input { flex: 1; }
 .preview-bar { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 12px; background: var(--panel);
   border: 1px solid var(--accent); font-size: 13px; }
-.strip { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 6px; overflow-x: auto; padding: 10px 14px max(12px, env(safe-area-inset-bottom));
-  background: linear-gradient(transparent, rgba(0, 0, 0, .8)); }
-.strip button { flex: none; padding: 0; border: 2px solid transparent; border-radius: 8px; background: #111; overflow: hidden; }
+.ds-panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 12px max(10px, env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, rgba(0, 0, 0, .85) 30%); display: grid; gap: 8px; }
+.ds-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.ds-info { display: grid; min-width: 0; flex: 1 1 200px; text-shadow: var(--shadow); }
+.ds-info b { font-size: 14px; } .ds-info span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); font-size: 22px; line-height: 1; }
+.ds-dirs { display: flex; flex-wrap: wrap; gap: 4px; }
+.ds-dirs button { min-height: 30px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+.ds-dirs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+.ds-opacity { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.ds-opacity input { width: 110px; }
+.strip { display: flex; gap: 6px; overflow-x: auto; scroll-behavior: smooth; padding-bottom: 2px; }
+.strip button { flex: none; position: relative; padding: 0; border: 2px solid transparent; border-radius: 8px; background: #111; overflow: hidden; }
+.strip button span { position: absolute; left: 4px; top: 3px; padding: 0 5px; border-radius: 6px; background: rgba(0, 0, 0, .65); font-size: 11px; }
 .strip button[aria-current="true"] { border-color: var(--accent); }
 .photo-overlay { position: absolute; top: 0; bottom: 0; left: 50%; height: 100%; width: auto; transform: translateX(-50%);
   pointer-events: none; opacity: .5; }
 .preview-bar input[type=range] { width: 110px; }
 #preview-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46vw; }
 .preview-bar label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.strip img { display: block; width: 112px; height: 112px; object-fit: cover; }
+.strip img { display: block; width: 104px; height: 78px; object-fit: cover; }
 .path { font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; color: var(--muted); margin: 0 0 12px; }
 
 /* guided calibration */
@@ -204,8 +215,9 @@ body.coaching .rail, body.coaching .minimap, body.coaching #motion, body.coachin
   .minimap { width: 96px; height: 96px; } .spacer { width: 96px; } .pip { right: 66px; width: 46vw; }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cards { grid-template-columns: minmax(0, 1fr); } .controls { grid-template-columns: 1fr 1fr; }
-  .strip img { width: 84px; height: 84px; }
-  #preview-text { max-width: 24vw; } .preview-bar input[type=range] { width: 64px; }
+  .strip img { width: 76px; height: 58px; } .ds-hint, #ds-hint { display: none; }
+  .ds-opacity input { width: 72px; } .ds-info { flex-basis: 120px; }
+  #preview-text { max-width: 46vw; }
   .preview-bar { max-width: calc(100vw - 112px); gap: 6px; padding-left: 10px; } .preview-bar button { white-space: nowrap; }
 }
 </style>
@@ -214,6 +226,8 @@ body.coaching .rail, body.coaching .minimap, body.coaching #motion, body.coachin
 <div id="stage">
   <canvas id="cloud" tabindex="0" aria-label="Point cloud. Drag or arrow keys to orbit, wheel or +/- to zoom, R to reset."></canvas>
   <div class="shade-top"></div><div class="shade-bottom"></div>
+  <!-- Before the bars and panels in the page, so they are drawn over the photo. -->
+  <img class="photo-overlay" id="photo" alt="" hidden>
   <div class="hint" id="hint">Waiting for the LiDAR…</div>
 
   <header class="top">
@@ -224,8 +238,6 @@ body.coaching .rail, body.coaching .minimap, body.coaching #motion, body.coachin
       <div class="guide" id="guide" role="status" aria-live="polite"></div>
       <button class="pill coach-chip" id="calibrate-chip" type="button" hidden>Calibrate the rig</button>
       <div class="preview-bar" id="preview-bar" hidden><span id="preview-text"></span>
-        <label id="photo-label" hidden>Photo <input id="photo-opacity" type="range" min="0" max="100" value="50"
-          aria-label="Photo opacity over the points"></label>
         <button class="secondary small" id="preview-exit" type="button">Exit preview</button></div>
     </div>
     <div class="stats" id="stats"></div>
@@ -256,6 +268,10 @@ body.coaching .rail, body.coaching .minimap, body.coaching #motion, body.coachin
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="2"/></svg>Live scan</button>
     <button class="tool" type="button" id="t-camera" aria-pressed="false" title="MAX2 preview">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="12" rx="2"/><circle cx="12" cy="13" r="3"/><path d="M8 7l2-3h4l2 3"/></svg>Camera</button>
+    <button class="tool" type="button" id="t-cams" aria-pressed="true" title="Show where the photos were taken" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="17" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="19" cy="14" r="2"/><path d="M6.5 15.5l4-5M13.6 10.2l3.8 2.6"/></svg>Positions</button>
+    <button class="tool" type="button" id="t-size" title="Point size: small, medium or large" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="2.5"/><circle cx="19" cy="12" r="3.5"/></svg><span id="t-size-label">Points M</span></button>
     <button class="tool" type="button" id="t-captures" aria-pressed="false" title="Your scans: review, process, preview and delete">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/></svg>Scans</button>
   </nav>
@@ -288,8 +304,18 @@ body.coaching .rail, body.coaching .minimap, body.coaching #motion, body.coachin
     </div>
     <div class="spacer"></div>
   </div>
-  <img class="photo-overlay" id="photo" alt="" hidden>
-  <div class="strip" id="strip" role="list" aria-label="Dataset images" hidden></div>
+  <section class="ds-panel" id="ds-panel" aria-label="Dataset photos" hidden>
+    <div class="ds-row">
+      <button class="nav" id="ds-prev" type="button" aria-label="Previous position (left arrow)">‹</button>
+      <div class="ds-info"><b id="ds-pos">Overview</b><span id="ds-hint">Pick a position below to look from where its photos were taken</span></div>
+      <div class="ds-dirs" id="ds-dirs" role="group" aria-label="Viewing direction (up and down arrows)"></div>
+      <label class="ds-opacity" id="photo-label" hidden>Photo <input id="photo-opacity" type="range" min="0" max="100" value="60"
+        aria-label="Photo opacity over the points"></label>
+      <button class="secondary small" id="ds-overview" type="button" title="Back to the whole scan (Esc)">Overview</button>
+      <button class="nav" id="ds-next" type="button" aria-label="Next position (right arrow)">›</button>
+    </div>
+    <div class="strip" id="strip" role="listbox" aria-label="Capture positions"></div>
+  </section>
   <div class="toast" id="err" role="alert"></div>
 
   <section class="sheet" id="sheet" role="dialog" aria-labelledby="sheet-title" hidden>
@@ -331,10 +357,12 @@ const loc = {a: gl.getAttribLocation(prog, "a"), m: gl.getUniformLocation(prog, 
   solid: gl.getUniformLocation(prog, "solid"), zmax: gl.getUniformLocation(prog, "zmax")};
 const cloudBuf = gl.createBuffer(), gridBuf = gl.createBuffer(), mapBuf = gl.createBuffer(),
   routeBuf = gl.createBuffer(), markBuf = gl.createBuffer(), scanBuf = gl.createBuffer(), cellBuf = gl.createBuffer(),
-  dsBuf = gl.createBuffer(), camBuf = gl.createBuffer();
-let dsCount = 0, camCount = 0, preview = null, lookingFrom = null;
+  dsBuf = gl.createBuffer(), posBuf = gl.createBuffer(), pathBuf = gl.createBuffer(), selBuf = gl.createBuffer();
+let dsCount = 0, posCount = 0, selCount = 0, preview = null, lookingFrom = null;
+const POINT_SIZES = [["S", 1.5], ["M", 2.5], ["L", 4]];
+let pointSize = 1;
 let cloudCount = 0, mapCount = 0, routeCount = 0, markCount = 0, scanCount = 0, cellCount = 0, viewMode = "";
-const tools = {follow: true, top: false, cover: false, ceiling: true, live: true, camera: false};
+const tools = {follow: true, top: false, cover: false, ceiling: true, live: true, camera: false, cams: true};
 const target = [0, 0, 0];
 let heading = 0, route = new Float32Array(0), cells = new Float32Array(0);
 const grid = [];
@@ -377,7 +405,7 @@ function draw() {
   const lines = (buffer, count, color, stride, kind) => { if (!count) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.vertexAttribPointer(loc.a, stride / 4 === 3 ? 3 : 4, gl.FLOAT, false, stride, 0);
     gl.uniform1f(loc.u, 0); gl.uniform3fv(loc.solid, color); gl.drawArrays(kind, 0, count); };
-  lines(gridBuf, grid.length / 4, [.22, .24, .28], 16, gl.LINES);
+  if (viewMode !== "dataset") lines(gridBuf, grid.length / 4, [.22, .24, .28], 16, gl.LINES);
   const points = (buffer, count, color, mode, size) => { if (!count) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.vertexAttribPointer(loc.a, 4, gl.FLOAT, false, 16, 0);
     gl.uniform1f(loc.u, color ? 0 : 1); if (color) gl.uniform3fv(loc.solid, color);
@@ -392,8 +420,18 @@ function draw() {
       if (markCount > first) { gl.bindBuffer(gl.ARRAY_BUFFER, markBuf); gl.vertexAttribPointer(loc.a, 3, gl.FLOAT, false, 12, 0);
         gl.uniform1f(loc.u, 0); gl.uniform3fv(loc.solid, color); gl.drawArrays(gl.LINES, first, 2); }
   } else if (viewMode === "dataset") {
-    points(dsBuf, dsCount, null, 4, lookingFrom ? 3 : 2);
-    if (!lookingFrom) lines(camBuf, camCount, [1, .85, .2], 12, gl.LINES);
+    points(dsBuf, dsCount, null, 4, POINT_SIZES[pointSize][1] + (lookingFrom ? 0.5 : 0));
+    if (!lookingFrom && tools.cams) {
+      // Where the photos were taken: one dot per position along the walked path.
+      gl.disable(gl.DEPTH_TEST);
+      lines(pathBuf, posCount, [1, .85, .2], 12, gl.LINE_STRIP);
+      gl.bindBuffer(gl.ARRAY_BUFFER, posBuf); gl.vertexAttribPointer(loc.a, 4, gl.FLOAT, false, 16, 0);
+      gl.uniform1f(loc.u, 0); gl.uniform3fv(loc.solid, [1, .85, .2]); gl.uniform1f(loc.s, 7 * dpr);
+      gl.drawArrays(gl.POINTS, 0, posCount);
+      if (ds.pos >= 0) { gl.uniform3fv(loc.solid, [.04, .52, 1]); gl.uniform1f(loc.s, 12 * dpr); gl.drawArrays(gl.POINTS, ds.pos, 1); }
+      lines(selBuf, selCount, [.3, .7, 1], 12, gl.LINES);
+      gl.enable(gl.DEPTH_TEST);
+    }
   } else points(cloudBuf, cloudCount, null, 0, 2);
 }
 let dirty = true;
@@ -412,7 +450,7 @@ canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.point
 canvas.addEventListener("pointerup", (e) => { pointers.delete(e.pointerId); pinch = 0; });
 canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); pinch = 0; });
 function leavePhoto() { if (!lookingFrom) return; lookingFrom = null; view.fov = 1.0; $("photo").hidden = true;
-  $("photo-label").hidden = true; document.querySelectorAll("#strip button").forEach((x) => x.removeAttribute("aria-current")); }
+  $("photo-label").hidden = true; redraw(); }
 canvas.addEventListener("pointermove", (e) => {
   if (!pointers.has(e.pointerId)) return;
   leavePhoto();
@@ -428,6 +466,7 @@ canvas.addEventListener("pointermove", (e) => {
 canvas.addEventListener("wheel", (e) => { e.preventDefault(); leavePhoto(); view.dist = Math.max(1, Math.min(200, view.dist * Math.exp(e.deltaY * 0.001))); redraw(); }, {passive: false});
 canvas.addEventListener("keydown", (e) => {
   const k = e.key;
+  if (viewMode === "dataset" && k.startsWith("Arrow")) return; // photo navigation, below
   if (k.startsWith("Arrow") || k === "+" || k === "-" || k === "=") leavePhoto();
   if (k === "ArrowLeft") view.yaw += 0.1; else if (k === "ArrowRight") view.yaw -= 0.1;
   else if (k === "ArrowUp") view.pitch += 0.1; else if (k === "ArrowDown") view.pitch -= 0.1;
@@ -536,12 +575,14 @@ function setMarker(pose, camera) {
 }
 function setMode(mode) {
   if (mode === viewMode) return; viewMode = mode;
-  for (const name of ["follow", "top", "cover", "ceiling", "live"])
-    $("t-" + name).disabled = !(mode === "map" || (mode === "dataset" && (name === "top" || name === "ceiling")));
-  $("minimap").hidden = mode !== "map";
   const previewing = mode === "dataset";
-  $("preview-bar").hidden = $("strip").hidden = !previewing;
-  $("guide").hidden = previewing;
+  for (const name of ["follow", "top", "cover", "ceiling", "live"])
+    $("t-" + name).disabled = !(mode === "map" || (previewing && (name === "top" || name === "ceiling")));
+  for (const name of ["follow", "cover", "live", "camera"]) $("t-" + name).hidden = previewing;
+  $("t-cams").hidden = $("t-size").hidden = !previewing;
+  $("minimap").hidden = mode !== "map";
+  $("preview-bar").hidden = $("ds-panel").hidden = !previewing;
+  $("guide").hidden = $("timer").hidden = previewing;
   document.querySelector(".shutter-wrap").hidden = previewing;
   if (!previewing) leavePhoto();
   if (previewing) { setTool("follow", false); $("hint").hidden = true; redraw(); return; }
@@ -945,6 +986,9 @@ async function renderReview(body) {
   if (P) out.push(offsetInputs(P));
   body.replaceChildren(...out);
 }
+const ds = {positions: [], pos: -1, view: 0};
+const VIEW_LABEL = {front: "Front", "front-right": "Front right", "front-left": "Front left", "front-up": "Up",
+  back: "Back", "back-right": "Back right", "back-left": "Back left", "back-up": "Back up"};
 async function startPreview(s) {
   try {
     const [buf, cams] = await Promise.all([
@@ -952,23 +996,89 @@ async function startPreview(s) {
       getJSON(`/api/scans/${encodeURIComponent(s.id)}/cameras`)]);
     const n = new DataView(buf).getUint32(0, true);
     gl.bindBuffer(gl.ARRAY_BUFFER, dsBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(buf, 4, n * 4), gl.STATIC_DRAW); dsCount = n;
-    const v = [];
-    for (const c of cams) { const [x, y, z] = c.center, f = c.forward, u = c.up, tip = [x + f[0] * .25, y + f[1] * .25, z + f[2] * .25];
-      v.push(x, y, z, ...tip, ...tip, tip[0] + u[0] * .08, tip[1] + u[1] * .08, tip[2] + u[2] * .08); }
-    gl.bindBuffer(gl.ARRAY_BUFFER, camBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW); camCount = v.length / 3;
+    // One capture position per panorama; its views share the centre (cameras come in time order).
+    const byKey = new Map();
+    for (const c of cams) { const key = c.position || c.image; if (!byKey.has(key)) byKey.set(key, []); byKey.get(key).push(c); }
+    ds.positions = [...byKey.values()].map((list) => ({cams: list.sort((a, b) => a.camera_id - b.camera_id),
+      center: [0, 1, 2].map((k) => list.reduce((a, c) => a + c.center[k], 0) / list.length)}));
+    ds.pos = -1; ds.view = 0;
+    const flat = ds.positions.flatMap((p) => [...p.center, 0]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, posBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(flat), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, pathBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ds.positions.flatMap((p) => p.center)), gl.STATIC_DRAW);
+    posCount = ds.positions.length; selCount = 0;
     preview = {id: s.id, name: s.name, cameras: cams};
-    const mid = [0, 1, 2].map((k) => cams.reduce((a, c) => a + c.center[k], 0) / Math.max(1, cams.length));
-    target[0] = mid[0]; target[1] = mid[1]; target[2] = mid[2]; view.dist = 6; view.pitch = 0.7;
-    $("preview-text").textContent = `${s.name} · ${cams.length} images · ${n.toLocaleString()} coloured points`;
-    closeSheet(); setMode("dataset");
+    $("preview-text").textContent = `${s.name} · ${ds.positions.length} positions · ${cams.length} photos · ${n.toLocaleString()} points`;
+    closeSheet(); setMode("dataset"); overview();
     const strip = $("strip");
-    strip.replaceChildren(...cams.map((c, i) => { const b = el("button", {type: "button", title: `Look from image ${c.image}`, role: "listitem"},
-      el("img", {src: `/api/scans/${encodeURIComponent(s.id)}/thumb/${c.image}`, alt: `Image ${i + 1}`, loading: "lazy"}));
-      b.addEventListener("click", () => { strip.querySelectorAll("button").forEach((x) => x.removeAttribute("aria-current"));
-        b.setAttribute("aria-current", "true"); lookFrom(c); }); return b; }));
-    redraw();
+    strip.replaceChildren(...ds.positions.map((p, i) => { const first = p.cams[0];
+      const b = el("button", {type: "button", title: `Position ${i + 1}`, role: "option", ariaSelected: "false"},
+        el("img", {src: `/api/scans/${encodeURIComponent(s.id)}/thumb/${first.image}`, alt: `Position ${i + 1}`, loading: "lazy"}),
+        el("span", {textContent: String(i + 1)}));
+      b.addEventListener("click", () => selectPosition(i)); return b; }));
   } catch (e) { showError(e); }
 }
+function frustum(c) { // pyramid of the selected photo, 0.4 m deep
+  const f = c.forward, u = c.up, r = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
+  const depth = 0.4, half = Math.tan(((c.fov_deg || 80) * Math.PI / 180) / 2) * depth, o = c.center;
+  const corner = (sr, su) => [0, 1, 2].map((k) => o[k] + f[k] * depth + r[k] * half * sr + u[k] * half * su);
+  const q = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)];
+  const top = [0, 1, 2].map((k) => (q[0][k] + q[1][k]) / 2 + u[k] * half * 0.3);
+  const v = [];
+  for (let i = 0; i < 4; i++) v.push(...o, ...q[i], ...q[i], ...q[(i + 1) % 4]);
+  v.push(...q[0], ...top, ...top, ...q[1]);
+  gl.bindBuffer(gl.ARRAY_BUFFER, selBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW); selCount = v.length / 3;
+}
+function renderSelection() {
+  const strip = $("strip"), p = ds.positions[ds.pos];
+  strip.querySelectorAll("button").forEach((b, i) => { b.setAttribute("aria-selected", String(i === ds.pos));
+    if (i === ds.pos) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); });
+  if (ds.pos >= 0) strip.children[ds.pos].scrollIntoView({block: "nearest", inline: "center"});
+  $("ds-prev").disabled = ds.pos <= 0; $("ds-next").disabled = ds.pos >= ds.positions.length - 1;
+  $("ds-overview").disabled = ds.pos < 0;
+  $("ds-pos").textContent = p ? `Position ${ds.pos + 1} of ${ds.positions.length}` : `Overview · ${ds.positions.length} positions`;
+  $("ds-hint").textContent = p ? "Drag to look around · ← → position · ↑ ↓ direction · Esc overview"
+    : "Pick a position below to look from where its photos were taken";
+  $("ds-dirs").replaceChildren(...(p ? p.cams.map((c, j) => { const b = el("button", {type: "button",
+      textContent: VIEW_LABEL[c.view] || c.view || `View ${c.camera_id}`, ariaPressed: String(j === ds.view)});
+    b.addEventListener("click", () => selectView(j)); return b; }) : []));
+}
+function selectPosition(i, view = ds.view) {
+  if (i < 0 || i >= ds.positions.length) return;
+  ds.pos = i; ds.view = Math.min(view, ds.positions[i].cams.length - 1);
+  selectView(ds.view);
+}
+function selectView(j) {
+  const p = ds.positions[ds.pos]; if (!p) return;
+  ds.view = (j + p.cams.length) % p.cams.length;
+  const c = p.cams[ds.view]; frustum(c); lookFrom(c); renderSelection();
+}
+function overview() { // the whole scan from above and to the side
+  leavePhoto(); ds.pos = -1; selCount = 0;
+  const centers = ds.positions.map((p) => p.center);
+  const mid = [0, 1, 2].map((k) => centers.reduce((a, c) => a + c[k], 0) / Math.max(1, centers.length));
+  const reach = Math.max(2, ...centers.map((c) => Math.hypot(c[0] - mid[0], c[1] - mid[1])));
+  target[0] = mid[0]; target[1] = mid[1]; target[2] = mid[2]; view.fov = 1.0;
+  view.dist = Math.min(40, 3 + reach * 2.2); view.pitch = 0.75; view.yaw = -2.4;
+  renderSelection(); redraw();
+}
+$("ds-prev").addEventListener("click", () => selectPosition(ds.pos - 1));
+$("ds-next").addEventListener("click", () => selectPosition(ds.pos + 1));
+$("ds-overview").addEventListener("click", overview);
+$("t-cams").addEventListener("click", () => setTool("cams", !tools.cams));
+$("t-size").addEventListener("click", () => { pointSize = (pointSize + 1) % POINT_SIZES.length;
+  $("t-size-label").textContent = `Points ${POINT_SIZES[pointSize][0]}`; redraw(); });
+document.addEventListener("keydown", (e) => { // photo navigation in the preview
+  if (viewMode !== "dataset" || !$("sheet").hidden || e.altKey || e.ctrlKey || e.metaKey) return;
+  const t = e.target; if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+  const k = e.key;
+  if (k === "ArrowRight") selectPosition(ds.pos < 0 ? 0 : ds.pos + 1);
+  else if (k === "ArrowLeft") selectPosition(ds.pos < 0 ? 0 : ds.pos - 1);
+  else if (k === "ArrowDown" && ds.pos >= 0) selectView(ds.view + 1);
+  else if (k === "ArrowUp" && ds.pos >= 0) selectView(ds.view - 1);
+  else if (k === "Escape" && ds.pos >= 0) overview();
+  else return;
+  e.preventDefault(); e.stopPropagation();
+}, true);
 function lookFrom(c) { // put the eye at the camera, looking where it looked, the photo laid over
   const f = c.forward, d = 1.0;
   lookingFrom = c; view.fov = (c.fov_deg || 57.3) * Math.PI / 180;

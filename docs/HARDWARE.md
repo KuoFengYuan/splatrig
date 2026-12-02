@@ -298,11 +298,19 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
   - Expired scans are removed when the console starts (30 days).
   - Scans that are recording, processing, waiting, or the current calibration
     cannot be deleted.
-- **Preview dataset** draws the dataset's coloured points and a mark for each image
-  (where it was taken and which way it looked), with a strip of thumbnails whose
-  masked pixels are tinted red. Choosing a thumbnail puts the eye at that camera
-  with its field of view and lays the photo over the points, with an opacity
-  slider, to check alignment by eye.
+- **Preview dataset** draws the dataset's coloured points to check alignment by eye.
+  - The scan opens in an overview. A yellow dot marks each capture position, with a
+    line along the walked path; there is no mark per image.
+  - Thumbnails: one per position (its front view, masked pixels tinted red), numbered.
+  - Choosing a position shows its directions (Front, Front right, …, Back up). The
+    eye moves to that camera with its field of view, and the photo is laid over the
+    points with an opacity slider.
+  - Dragging leaves the photo. The selected position turns blue and the photo's
+    viewing pyramid stays drawn, showing where and which way it was taken.
+  - Keys: ← → change position, ↑ ↓ change direction, Esc returns to the overview.
+    Overview, ‹ and › do the same.
+  - The rail shows only Top view, Ceiling, Positions (show or hide the marks) and
+    Points (small, medium or large); map-only tools are hidden.
   - Behavior:
     - One job runs at a time, in the background.
     - The panel shows the current step and then the result or the error.
