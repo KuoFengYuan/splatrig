@@ -213,8 +213,9 @@ def person_check(environ=None, run=None) -> Check:
            "~/.config/splatrig/env")
     if not python:
         return Check("Person masks", "warn", "off; people stay in the dataset images", fix)
-    run = run or (lambda: subprocess.run([python, "-c", "import torch, torchvision; print("
-                                          "torch.cuda.is_available())"], capture_output=True,
+    probe = ("import importlib.util, torch, torchvision; print(torch.cuda.is_available(), "
+             "importlib.util.find_spec('sam2') is not None)")
+    run = run or (lambda: subprocess.run([python, "-c", probe], capture_output=True,
                                          text=True, timeout=60))
     try:
         result = run()
@@ -222,9 +223,12 @@ def person_check(environ=None, run=None) -> Check:
         return Check("Person masks", "warn", f"{python} cannot run: {error}", fix)
     if result.returncode:
         return Check("Person masks", "warn", f"{python} lacks torch or torchvision", fix)
-    gpu = result.stdout.strip() == "True"
-    return Check("Person masks", "ok" if gpu else "warn",
-                 "torch with CUDA" if gpu else "torch without CUDA; masks will be slow")
+    answers = result.stdout.split()
+    gpu = bool(answers) and answers[0] == "True"
+    sam = len(answers) > 1 and answers[1] == "True"
+    detail = ("torch with CUDA" if gpu else "torch without CUDA; masks will be slow") + \
+        (", SAM 2.1" if sam else "; without SAM 2.1 outlines are rougher")
+    return Check("Person masks", "ok" if gpu else "warn", detail)
 
 
 def colmap_check(environ=None, which=shutil.which) -> Check:

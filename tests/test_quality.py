@@ -331,7 +331,8 @@ class PersonMaskRunnerTests(unittest.TestCase):
                      rotate_cameras=[5], score=0.6, dilate=4)
         self.assertEqual(report["masks"], 3)
         self.assertEqual(report["args"], ["/data/set", "--score", "0.6", "--dilate", "4",
-                                          "--operator-share", "0.25", "--rotate-cameras", "5"])
+                                          "--operator-share", "0.25", "--segmenter", "auto",
+                                          "--rotate-cameras", "5"])
         failing = [sys.executable, "-c", "import sys; sys.stderr.write('No module named torch\\n'); sys.exit(1)"]
         with self.assertRaisesRegex(ValueError, "No module named torch"):
             run(Path("/data/set"), command=failing)

@@ -498,8 +498,22 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
         mask while their neighbours masked the operator's shoulder (8–14%). They
         trained the jacket into the scene as a dark smear.
       - With the zone they are masked at 8%, and 58 photos gained pixels.
-      - Seen from behind, the shoulder is still found only in part; a stronger
-        segmenter is future work.
+    - With SAM 2.1 in that Python (the `sam2` package from
+      github.com/facebookresearch/sam2, Apache 2.0), a second pass outlines each
+      person. The prompts are the Mask R-CNN boxes, plus the operator's usual place
+      in each view: its bounding box and median point.
+      - Of SAM's three outlines for that place, the one with the highest
+        intersection over union with the place is used, and only above 0.4. The
+        highest-scoring outline sometimes took in a partition.
+      - Parts narrower than 40 px are removed, which clears specks on desks.
+      - On the same scan the operator's back and shoulder were outlined whole in the
+        back views, where Mask R-CNN found part of them or nothing. 50 operator
+        prompts were used and 19 rejected; 184 images took 48 s.
+      - The checkpoint (`sam2.1_hiera_base_plus.pt`, 324 MB) is downloaded on first
+        use to `~/.cache/splatrig/`; `SPLATRIG_SAM2_CHECKPOINT` overrides it.
+      - The PyPI package named `sam2` is a third-party upload; install from the
+        GitHub repository instead.
+      - Without SAM, the operator's place is ignored as described above.
     - The ground behind the operator is never photographed, so a trained model
       shows a smear there whatever the masks do. Turn the rig around or walk loops so
       other positions see it.

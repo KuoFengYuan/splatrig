@@ -88,6 +88,15 @@ Run `conda deactivate` before building.
    echo 'export SPLATRIG_TORCH_PYTHON=/path/to/python' >> ~/.config/splatrig/env
    ```
 
+   For sharper outlines, also install SAM 2.1 into that Python from GitHub (the PyPI
+   package named `sam2` is not Meta's):
+
+   ```sh
+   SAM2_BUILD_CUDA=0 /path/to/python -m pip install --no-deps \
+     "git+https://github.com/facebookresearch/sam2.git"
+   /path/to/python -m pip install hydra-core iopath
+   ```
+
 7. Recommended, for sharp 3DGS: [COLMAP](https://colmap.github.io/) 4 with CUDA.
    Without it, datasets keep the LiDAR poses (`doctor` says so):
 

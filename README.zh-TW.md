@@ -84,6 +84,15 @@ splatting 用的 COLMAP 資料集。掃描時可在瀏覽器介面看到即時�
    echo 'export SPLATRIG_TORCH_PYTHON=/path/to/python' >> ~/.config/splatrig/env
    ```
 
+   想要更精確的輪廓，可在同一個 Python 從 GitHub 安裝 SAM 2.1（PyPI 上名為 `sam2` 的套件不是
+   Meta 發布的）：
+
+   ```sh
+   SAM2_BUILD_CUDA=0 /path/to/python -m pip install --no-deps \
+     "git+https://github.com/facebookresearch/sam2.git"
+   /path/to/python -m pip install hydra-core iopath
+   ```
+
 7. 建議安裝，3DGS 才會清晰：[COLMAP](https://colmap.github.io/) 4（含 CUDA）。沒有時，資料集會沿用
    LiDAR 位姿（`doctor` 會提示）：
 

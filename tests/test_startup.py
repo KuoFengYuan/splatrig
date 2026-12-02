@@ -139,7 +139,11 @@ class PersonCheckTests(unittest.TestCase):
         from splatrig.startup import person_check
         self.assertEqual(person_check({}).level, "warn")
         ok = person_check({"SPLATRIG_TORCH_PYTHON": "py"}, run=lambda: NS(returncode=0, stdout="True\n"))
-        self.assertEqual((ok.level, ok.detail), ("ok", "torch with CUDA"))
+        self.assertEqual(ok.level, "ok")
+        self.assertIn("without SAM 2.1", ok.detail)
+        sam = person_check({"SPLATRIG_TORCH_PYTHON": "py"},
+                           run=lambda: NS(returncode=0, stdout="True True\n"))
+        self.assertEqual((sam.level, sam.detail), ("ok", "torch with CUDA, SAM 2.1"))
         cpu = person_check({"SPLATRIG_TORCH_PYTHON": "py"}, run=lambda: NS(returncode=0, stdout="False\n"))
         self.assertEqual(cpu.level, "warn")
         missing = person_check({"SPLATRIG_TORCH_PYTHON": "py"}, run=lambda: NS(returncode=1, stdout=""))
