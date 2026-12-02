@@ -158,6 +158,10 @@ def parser():
                               "(default: $SPLATRIG_TORCH_PYTHON)")
     process.add_argument("--no-colors", action="store_true",
                          help="Keep map points gray instead of colouring them from the panoramas")
+    process.add_argument("--no-refine", action="store_true",
+                         help="Keep the LiDAR poses instead of refining them with COLMAP")
+    process.add_argument("--depth", action="store_true",
+                         help="Also write depths/: LiDAR depth maps for depth-supervised training")
     process.add_argument("--voxel", type=float, default=0.03,
                          help="Map point spacing for 3DGS initialization, meters")
     process.add_argument("--width", type=int, default=7680,
@@ -165,6 +169,14 @@ def parser():
     process.add_argument("--size", type=int, default=1600, help="View size in pixels")
     process.add_argument("--layout", choices=sorted(PRESETS), default="lens",
                          help="lens: views inside one MAX2 lens each, clear of the seam")
+    refine = commands.add_parser(
+        "refine-poses", help="Copy a dataset into a new folder with COLMAP-refined poses")
+    refine.add_argument("dataset", type=Path, help="A dataset/ folder from process-capture")
+    refine.add_argument("--output", type=Path, required=True, help="New dataset folder")
+    depth = commands.add_parser(
+        "add-depth", help="Copy a dataset into a new folder with LiDAR depth maps in depths/")
+    depth.add_argument("dataset", type=Path, help="A dataset/ folder from process-capture")
+    depth.add_argument("--output", type=Path, required=True, help="New dataset folder")
     gyro = commands.add_parser(
         "calibrate-gyro", help="MAX2-to-LiDAR rotation and clock offset from a rotation capture")
     gyro.add_argument("capture", type=Path)
@@ -249,12 +261,21 @@ def main(argv=None):
                                      gopro_host=host, every=args.every, spacing_m=args.spacing,
                                      spacing_deg=args.spacing_deg, max_turn_dps=args.max_turn,
                                      min_range_m=args.min_range, masks=not args.no_masks,
-                                     colors=not args.no_colors, voxel_m=args.voxel,
+                                     colors=not args.no_colors, refine=not args.no_refine,
+                                     depth=args.depth,
+                                     voxel_m=args.voxel,
                                      rig_radius_m=args.rig_radius,
                                      person_python=args.person_python,
                                      width=args.width, view_size=args.size, layout=args.layout,
                                      progress=lambda name: print(f"[{name}]", file=sys.stderr,
                                                                  flush=True))
+        elif args.command == "refine-poses":
+            from .refine import refine_dataset
+            report = refine_dataset(args.dataset, args.output, progress=lambda name: print(
+                f"[{name}]", file=sys.stderr, flush=True))
+        elif args.command == "add-depth":
+            from .depthmaps import add_depth
+            report = add_depth(args.dataset, args.output)
         elif args.command == "calibrate-gyro":
             from .gopro import detect_camera
             from .pipeline import calibrate_capture

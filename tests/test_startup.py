@@ -143,6 +143,14 @@ class PersonCheckTests(unittest.TestCase):
         missing = person_check({"SPLATRIG_TORCH_PYTHON": "py"}, run=lambda: NS(returncode=1, stdout=""))
         self.assertIn("lacks torch", missing.detail)
 
+    def test_colmap_environment(self):
+        import sys
+        from splatrig.startup import colmap_check
+        self.assertEqual(colmap_check({}, which=lambda name: None).level, "warn")
+        found = colmap_check({"SPLATRIG_COLMAP": sys.executable})
+        self.assertEqual((found.level, found.detail), ("ok", f"COLMAP at {sys.executable}"))
+        self.assertEqual(colmap_check({"SPLATRIG_COLMAP": "/nonexistent/colmap"}).level, "warn")
+
 
 if __name__ == "__main__":
     unittest.main()

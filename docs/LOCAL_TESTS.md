@@ -32,6 +32,8 @@ a COLMAP initialization dataset. It did not estimate the trajectory using SLAM.
 | End-to-end version 1 | 21 s desk capture → GLIM → MAX2 decode → 198 views → provisional COLMAP model in 72 s; camera mount not yet measured |
 | Live console in a real browser | The MAX2 preview first showed a broken image because cache-busting query strings were not routed; after the fix the user confirmed the live cloud and preview in an interactive desktop browser (narrow width checked headless only) |
 | Gyro calibration, rotation capture | |ω| correlation 0.9996, residual 2.2%, offset +95.8 ms vs command; 264-view provisional dataset with gyro clock; reprojection checked visually only |
+| Guided calibration, third mount (2026-12-02) | The console stepped through hold/turn/tilt/roll/hold from the live IMU, stopped and calibrated by itself: correlation 0.9988, weakest axis 0.285, offset (1.2, −0.4, 12.8) cm; a walking scan's depth edges peaked at Z 12.8 cm |
+| COLMAP pose refinement | 184 views of a 21 s scan: all registered, 1.09 px, median 3.9 mm / 1.0° from the LiDAR poses, 57 s; LichtFeld held-out PSNR 20.4 with LiDAR poses, 28.5 with COLMAP poses |
 | Live SLAM map view | Rotation bag replayed in domain 76: 10 Hz odometry, 23k voxels, clean GLIM shutdown; headless 1280×900 and 390×844 with no console errors; not yet used with live devices |
 | Mid-360S import fidelity | All 5,672,997 returned points matched the bag in time, float32 xyz, reflectivity, tag and line |
 | Observation tracks | Zero, intentionally: this is an initialization model |

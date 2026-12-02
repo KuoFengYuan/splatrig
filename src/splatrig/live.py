@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 
+from .calcoach import CalibrationCoach
 from .gopro import GoPro, PreviewDecoder
 from .livox import assess_clock
 from .liveslam import GLIM_POINTS_TOPIC, GlimProcess, SlamState, cloud_points
@@ -272,7 +273,7 @@ class Recorder:
 def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                  slam: SlamState | None = None, glim: GlimProcess | None = None,
                  processor: Processor | None = None, guide: ScanGuide | None = None,
-                 library: Library | None = None):
+                 library: Library | None = None, coach: CalibrationCoach | None = None):
     page = ASSET.read_bytes()
 
     def context() -> dict:
@@ -318,6 +319,58 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                 guide.start()
         threading.Thread(target=restart, daemon=True).start()
 
+    def start_recording() -> dict:
+        result = recorder.start()
+        if coach is not None:
+            coach.clear()  # a finished calibration's card must not come back
+        new_scan()
+        if guide is not None:
+            guide.start()
+        return result
+
+    def stop_recording() -> dict:
+        # A manual stop ends a guided calibration without starting the fit.
+        if coach is not None:
+            coach.cancel()
+        result = recorder.stop()
+        if guide is not None:
+            guide.stop()
+        if library is not None and recorder.folder is not None:
+            summary = guide.status() if guide is not None else None
+            library.save_meta(recorder.folder.name, guide=summary)
+        return result
+
+    def start_calibration() -> dict:
+        if coach is None or processor is None:
+            raise ValueError("Guided calibration needs the console's processing")
+        if not camera.gopro:
+            raise ValueError("Connect the MAX2: the calibration compares its gyro with the LiDAR's")
+        result = start_recording()
+        name = recorder.folder.name
+        coach.start(name)
+        if library is not None:
+            moment = datetime.now()
+            library.save_meta(name, name=f"Rig calibration {moment:%b} {moment.day} "
+                                         f"{moment:%H:%M}")
+        return {**result, "coach": coach.status()}
+
+    def calibrate_after(capture):
+        """Called by the coach when the rotation is complete: stop and fit.
+
+        It runs on the IMU callback thread, so the slow part gets its own thread."""
+        def run():
+            try:
+                if recorder.process and recorder.folder and recorder.folder.name == capture:
+                    stop_recording()
+                processor.start("calibrate", capture)
+                coach.hand_off()
+            except (ValueError, OSError) as error:
+                coach.fail(str(error))
+        threading.Thread(target=run, daemon=True).start()
+
+    if coach is not None:
+        coach.on_done = calibrate_after
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -360,7 +413,8 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                                      "camera": camera.status(), "record": recorder.status(),
                                      "slam": slam_status,
                                      "process": processor.status() if processor else None,
-                                     "guide": guide.status() if guide else None})
+                                     "guide": guide.status() if guide else None,
+                                     "coach": coach.status() if coach else None})
             elif path == "/api/guide/cells" and guide is not None:
                 self.send(200, guide.cells_payload(), "application/octet-stream")
             elif path == "/api/captures" and processor is not None:
@@ -498,13 +552,15 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                 except (ValueError, OSError) as error:
                     self.send_json(409, {"error": str(error)})
                 return
-            if self.route() == "/api/record/start" and processor is not None and processor.busy():
+            if self.route() in ("/api/record/start", "/api/calibrate/start") and \
+                    processor is not None and processor.busy():
                 self.send_json(409, {"error": "Processing is running; record after it finishes"})
                 return
             actions = {"/api/preview/start": camera.start_preview,
                        "/api/preview/stop": camera.stop_preview,
-                       "/api/record/start": recorder.start,
-                       "/api/record/stop": recorder.stop}
+                       "/api/record/start": start_recording,
+                       "/api/record/stop": stop_recording,
+                       "/api/calibrate/start": start_calibration}
             path = self.route()
             action = actions.get(path)
             if action is None:
@@ -515,16 +571,6 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                 return
             try:
                 result = action()
-                if path == "/api/record/start":
-                    new_scan()
-                if guide is not None and path == "/api/record/start":
-                    guide.start()
-                elif path == "/api/record/stop":
-                    if guide is not None:
-                        guide.stop()
-                    if library is not None and recorder.folder is not None:
-                        summary = guide.status() if guide is not None else None
-                        library.save_meta(recorder.folder.name, guide=summary)
                 self.send_json(200, result if isinstance(result, dict) else {"ok": True})
             except (ValueError, OSError) as error:
                 self.send_json(409, {"error": str(error)})
@@ -552,7 +598,8 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
 
 
 def start_ros(lidar: LidarState, lidar_topic: str, imu_topic: str,
-              slam: SlamState | None = None, guide: ScanGuide | None = None):
+              slam: SlamState | None = None, guide: ScanGuide | None = None,
+              coach: CalibrationCoach | None = None):
     use_dds_profile()  # also inherited by the ros2 bag record subprocess
     try:
         import rclpy
@@ -602,7 +649,13 @@ def start_ros(lidar: LidarState, lidar_topic: str, imu_topic: str,
     # A LiDAR callback takes tens of ms; a deep IMU queue keeps 200 Hz samples
     # from being discarded while it runs.
     imu_qos = QoSProfile(depth=200, reliability=ReliabilityPolicy.BEST_EFFORT)
-    node.create_subscription(Imu, imu_topic, lambda _: lidar.add_imu(), imu_qos)
+
+    def imu(message):
+        lidar.add_imu()
+        if coach is not None:  # angular velocity in rad/s, LiDAR axes
+            w = message.angular_velocity
+            coach.add_gyro((w.x, w.y, w.z))
+    node.create_subscription(Imu, imu_topic, imu, imu_qos)
 
     def spin():
         try:
@@ -665,14 +718,15 @@ def serve(port: int, captures: Path, gopro_host: str | None, lidar_topic: str,
             slam.camera = camera_mount(path, offset)
         processor.on_mount = remount
     guide = ScanGuide() if slam is not None else None
-    stop_ros = start_ros(lidar, lidar_topic, imu_topic, slam, guide)
+    coach = CalibrationCoach()
+    stop_ros = start_ros(lidar, lidar_topic, imu_topic, slam, guide, coach)
     glim = GlimProcess() if live_slam else None
     if glim and glim.reaped:
         print(f"Stopped GLIM left by an earlier console (PID {', '.join(map(str, glim.reaped))})",
               flush=True)
     server = ThreadingHTTPServer(("127.0.0.1", port),
                                  make_handler(lidar, camera, recorder, slam, glim, processor,
-                                              guide, library))
+                                              guide, library, coach))
     server.daemon_threads = True
     if camera.gopro and preview:
         try:

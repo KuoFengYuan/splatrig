@@ -224,18 +224,22 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
   photo rule on GLIM's odometry: a photo is due every 0.15 m or 10°, taken when
   turning no faster than 30°/s. A photo due for more than 0.5 s counts as a
   stretch too fast for photos.
+  - A short fast turn, such as a corner, costs only that turn's photos. It shows an
+    orange "Turning fast" message. The red message and the red frame come only when
+    a photo has stayed due for 2.5 s.
   - Coverage: at each photo, the newest scan marks 25 cm cells as seen from the
     photo's horizontal direction (10° bins). A cell with views spanning 30° or more
     is covered.
-    - The record button's ring shows the covered share: red below 30%, orange
-      below 60%, green from 60%.
-    - **Coverage** colours the cells the same way, in the map and the mini-map.
+    - The record button's ring shows the covered share: blue progress below 60%,
+      green from 60%. Low coverage is progress, not a fault, so the ring is never red.
+    - **Coverage** colours the cells from red (one direction) through orange to
+      green, in the map and the mini-map.
   - Revisits: after 5 m of new ground and 40 s, the console asks for a return to a
     scanned area so SLAM can correct drift. Coming within 0.8 m of route older than
     20 s confirms it.
   - One message is shown at a time, most important first:
     1. LiDAR or SLAM failures
-    2. too fast for photos
+    2. too fast for photos for 2.5 s (red), or for a moment (orange)
     3. no PTP
     4. MAX2 problems
     5. back in a scanned area
@@ -243,7 +247,12 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
     7. nearly too fast
     8. first-photo hint
   - A blocking problem while recording draws a red frame around the screen.
-  - A motion meter appears above the button at 60% of the turn or speed limit.
+  - A motion meter appears above the button while recording, from 70% of the turn
+    or speed limit. "Nearly too fast" appears from 90%.
+  - The meter and the messages use the turn over 0.7 s, while the photo rule uses
+    0.35 s. Hand tremor turns back and forth and cancels over the longer window; a
+    real turn does not.
+  - The SLAM entry in **Devices** is orange, not red, while GLIM starts.
   - The guide's numbers predict the dataset; the dataset itself is decided offline.
 - **Tool rail:**
   - Follow: behind the rig, heading up.
@@ -401,7 +410,8 @@ establish accuracy while moving.
 --camera-ypr YAW PITCH ROLL` turns a folder recorded by `live` into a COLMAP dataset:
 LiDAR import, GLIM bag and configuration, an offline GLIM run on ROS domain 73,
 trajectory import, download of the new MAX2 `.360` file, frame choice, panorama
-extraction, session assembly, views, masks, point colours and export. Work happens in a hidden
+extraction, session assembly, views, masks, point colours, export and pose refinement
+(below). Work happens in a hidden
 directory that is renamed only after success (`.<run>-failed` is kept for inspection
 otherwise). Each step's name is printed to stderr as it starts. A MAX2 download is
 refused while the camera records, and a transfer shorter than the camera's
@@ -480,6 +490,19 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     body, arms and hands, and people walking past.
     - Views looking up or down are also run at three right-angle turns.
     - Person pixels are widened by 12 px.
+    - The operator stays at about the same place in the photos of one view
+      direction, but the detector misses them in some photos. A pixel that is a
+      person in at least 25% of a view's photos is ignored in all of them, widened by
+      36 px (`operator_zone_by_camera` in the report).
+      - On the 23-panorama scan of 2026-12-02, four back-left photos had no person
+        mask while their neighbours masked the operator's shoulder (8–14%). They
+        trained the jacket into the scene as a dark smear.
+      - With the zone they are masked at 8%, and 58 photos gained pixels.
+      - Seen from behind, the shoulder is still found only in part; a stronger
+        segmenter is future work.
+    - The ground behind the operator is never photographed, so a trained model
+      shows a smear there whatever the masks do. Turn the rig around or walk loops so
+      other positions see it.
     - The helper runs in a separate Python with torch and torchvision, set by
       `SPLATRIG_TORCH_PYTHON` (or `--person-python`). Put the variable in
       `~/.config/splatrig/env`; `tools/splatrig-ros` reads it.
@@ -501,6 +524,66 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     corridor walked straight can still be mistaken for the rig.
   - `process.json` (`self_mask`) states why no masks were written.
   - `--no-masks` turns masks off.
+- **Pose refinement from the photographs** (`refine.py`, on by default; `--no-refine`).
+  - Why: the LiDAR trajectory with the gyro calibration put each view within about
+    1° and a few millimetres. Trained 3DGS needs sub-pixel agreement.
+  - How: COLMAP, run as an external program (`SPLATRIG_COLMAP` or `colmap` on PATH),
+    reconstructs the views as a rig. Each panorama's views share one pose, with the
+    rotations they were cut at; this is COLMAP's documented recipe for 360° images.
+  - Pairs: as in prior-pose-refine, only pairs that see the same LiDAR points are
+    matched. Each view is paired with its 25 most covisible views and with the same
+    view 3 panoramas either side. Visibility uses 20 px cells, so points behind a wall
+    do not count.
+  - Into metres: a similarity puts the result into the LiDAR world frame. Its
+    rotation comes from the views' orientations, because the centres of a nearly
+    straight walk leave the roll free. Scale and offset come from the centres.
+  - Output: `sparse/0` gets the refined poses and, as initial points, the COLMAP points
+    plus the LiDAR map. `image-poses.jsonl` gets the refined poses with `pose_source`.
+  - When it is used: at least 90% of the views must register. Otherwise the LiDAR
+    poses stay, and `process.json` (`refine`) says why.
+  - The 21 s scan of 2026-12-02 with frames twice as dense (23 panoramas, 184 views):
+    - all views registered, with a 1.09 px mean reprojection error;
+    - against the LiDAR poses, centres differ by a median 3.9 mm, rotations by a
+      median 1.0° and at most 9.6°;
+    - the largest corrections are on panoramas 15–19, where the LiDAR-pose depth
+      edges float off the shelves and the refined ones lie on them;
+    - 57 s in all: pairs 3 s, features 8 s, matching 6 s, mapping 40 s. Pair choice
+      kept 3,343 of 16,836 pairs (20%). Matching every pair took 103 s, measured
+      while a training run shared the GPU.
+  - LichtFeld at `fa05c8022`, 7,000 iterations, every 7th view held out:
+
+    | Poses | PSNR | SSIM | LPIPS |
+    |---|---|---|---|
+    | LiDAR | 20.41 | 0.822 | 0.355 |
+    | LiDAR, then `--pose-opt` in training | 22.07 | 0.839 | 0.325 |
+    | COLMAP from the photos (without rig) | 28.54 | 0.927 | 0.228 |
+
+    The held-out views took part in the COLMAP solve but not in the LiDAR poses, so
+    part of the gap is how the test views were posed.
+  - A 30,000-iteration model on the COLMAP poses scored 35.0 PSNR on its own
+    training views; that measures fit, not new viewpoints.
+- **LiDAR depth maps (optional).** `--depth`, or `splatrig add-depth` on an
+  existing dataset, writes `depths/` (see [the format](FORMAT.md)). On the 21 s
+  walking scan of 2026-12-02, 112 maps took 14 s and covered a median 86% of each
+  image.
+  - Gaps: below the Mid-360's −7° field, within 0.6 m, and behind glass, which the
+    LiDAR sees through.
+  - LichtFeld, 7,000 iterations, `--mask-mode ignore`, every 7th image held out:
+    PSNR 20.49 with `--use-depth-loss --depth-loss-mode ssi-depth` against 20.54
+    without. That is no gain on held-out views at trained positions, so depth maps
+    stay off by default. Their effect on viewpoints away from the path is not
+    measured.
+- **Trainer check (2026-12-02).** LichtFeld Studio at commit `aa9391f80`
+  (2026-12-01) did not converge on this dataset.
+  - Training-view PSNR after 3,000 iterations: 14.0, against 21.1 for `fa05c8022`
+    on the same data and flags. Held-out PSNR at 7,000 iterations: 12.1 against
+    20.5.
+  - Restoring every default that differs between the two builds (calibration
+    correction, SH schedule and regularization, opacity learning rate) still gave
+    14.4.
+  - At iteration 10 its render of the initial points matched the photographs, so
+    the poses were read correctly.
+  - Before a long run, check a short run's PSNR with `--eval`.
 - **Point colours.** The map is built with 3 cm voxels, falling back to 5 cm if
   2 million voxels are reached; the fallback is reported. Each voxel remembers the
   time of its closest LiDAR return. Its colour is taken from the panorama nearest
@@ -543,6 +626,41 @@ near the sensor and the operator stays in every panorama, so self-points and
 camera masks need handling before training.
 
 ## Gyro calibration of the MAX2 mount
+
+### Guided calibration in the console
+
+**Calibrate the rig** asks the operator to turn the rig and calibrates by itself.
+The button is under the message when there is no calibration or a weak one, and
+in **Devices** at all times. It needs the MAX2.
+
+- **Start calibration** begins a recording named "Rig calibration …". A coach
+  (`calcoach.py`) reads the LiDAR IMU's angular velocity live. A card shows one
+  step at a time:
+  1. hold still for 3 s (below 4°/s);
+  2. turn (about LiDAR +Z), tilt (+Y) and roll (+X), in that order;
+  3. hold still for 2 s.
+- **When a step is done.** Each turn step is done once the gyro has seen 360° of
+  swing about that axis with a peak of at least 90°/s. Bars show each axis.
+  Swings count for any axis at any time.
+- **Weak direction.** The coach sums w wᵀ over moving samples. If the smallest
+  over the largest eigenvalue is still below 0.1, it asks for more about the
+  weakest direction. This is the quantity the calibration reports as its weakest
+  singular value ratio and flags below 0.05.
+- **After the last hold** the console stops the recording itself and starts the
+  same calibration job as **Use as calibration**. The result sheet follows.
+  - It reads "Good calibration" when the gyro correlation is at least 0.99, no
+    axis is weak and the camera offset was measured.
+  - Otherwise it says what was weak and offers **Calibrate again**.
+- **Stopping early.** Stop or **Cancel calibration** ends the guide without
+  calibrating. The recording is kept and can still be used as a calibration.
+  After 120 s without finishing, the console stops the recording.
+- **While calibrating** the speed warnings, the red frame, the motion meter, the
+  tool rail and the mini-map are hidden.
+- **What it checks.** The coach only checks motion. The calibration still checks
+  the gyro correlation, the residual and the lever arm offline, and it can still
+  refuse the capture.
+
+### Method
 
 With the MAX2 and LiDAR rigidly fixed together, record ~30 s that starts and ends
 still and rotates the rig about all three axes, then run
@@ -605,6 +723,25 @@ Second mount (2026-11-16, 35 s rotation):
   - A 2 cm grid search peaked at (−0.08, 0.02, 0.10). That agrees in X and Y; Z is
     2.6 cm higher, which is within the unmodeled IMU-to-lens separation.
 - On a simulated rigid rotation the solver recovers r within 3 mm.
+
+Third mount (2026-12-02, guided calibration, 73 s recording):
+- Gyroscopes: |ω| correlation 0.9988, residual 4.2%, weakest axis 0.285.
+  - The first mount's weakest axis was 0.013 and the second's 0.081: the
+    guidance's extra-rotation step works.
+  - Clock 97.8 ms after the record-command acknowledgement.
+- Mount: the MAX2 stands upright, front lens toward LiDAR −Y, 90° from the second
+  mount.
+- Camera offset (0.012, −0.004, 0.128) m, almost straight above the LiDAR.
+  - The two halves agree within 5.0 mm.
+  - The accelerometer residual is 0.106 of 0.363 m/s² RMS.
+  - Direction strength is 0.62.
+- Independent check on a 21 s, 3 m walking scan (14 keyframe panoramas, 112
+  images), using the same edge method with 5 m depth edges:
+  - Scores: 2.24 with this offset, 1.97 for (0, 0, 0.083), 1.84 for the second
+    mount's offset and 1.48 for zero.
+  - The Z profile peaks at the measured 12.8 cm.
+  - A 2 cm grid search, then 5 mm, peaked at (0.012, 0.016, 0.123): X agrees, Y is
+    2 cm off and Z 0.5 cm.
 
 ## Primary references
 

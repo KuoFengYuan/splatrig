@@ -21,7 +21,7 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SETTINGS = "console.json"
 STAGES = {"calibrate": ["video", "fit"],
           "dataset": ["lidar", "slam", "video", "frames", "assembly", "views", "masks", "colors",
-                      "export", "people"]}
+                      "export", "people", "refine"]}
 MAX_OFFSET_M = 2.0
 
 

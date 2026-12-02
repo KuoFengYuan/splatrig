@@ -231,6 +231,15 @@ records are loaded into memory. The preview embeds at most 20,000 sampled points
 `masks/<image name>` for the rig and people (8-bit grayscale, 0 = ignore,
 255 = use, image size); see
 [hardware integration](HARDWARE.md#dataset-quality-steps) for how they are estimated.
-Per-camera depth, feature tracks, measured image-quality metrics and trainer
-execution are future milestones. LiDAR range must be transformed
-to camera Z depth with visibility masking before any depth-supervision integration.
+With `--depth` (or afterwards, `splatrig add-depth <dataset> --output <new folder>`),
+`depths/<image name>` holds LiDAR depth for depth-supervised training: 16-bit
+grayscale PNG at the image size, camera Z depth in millimetres, 0 = no data. The
+voxel map is drawn into a z-buffer as voxel-sized discs, nearest first.
+When COLMAP is available, `process-capture` (or `splatrig refine-poses <dataset>
+--output <new folder>`) replaces the LiDAR camera poses with poses solved from the
+photographs and put into the same world frame. `sparse/0` then starts from the
+COLMAP points plus the LiDAR map. `image-poses.jsonl` records
+`pose_source: colmap_rig_sfm_aligned_to_lidar`, and views COLMAP could not register
+are left out of both. The world frame, units and axes do not change.
+Feature tracks, measured image-quality metrics and trainer execution are future
+milestones.

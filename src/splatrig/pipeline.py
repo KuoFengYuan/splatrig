@@ -217,17 +217,23 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
                     video: Path | None = None, gopro_host: str | None = None, every=None,
                     spacing_m=0.15, spacing_deg=10.0, max_turn_dps=30.0, width=7680,
                     view_size=1600, layout="lens", min_range_m=0.6, masks=True,
-                    max_mask_fraction=0.25, colors=True, voxel_m=0.03, max_voxels=2_000_000,
+                    max_mask_fraction=0.25, colors=True, refine=True, depth=False, voxel_m=0.03,
+                    max_voxels=2_000_000,
                     rig_radius_m=0.08, person_python=None,
                     glim_domain=73, min_clock_correlation=0.9, progress=None) -> dict:
     """Capture folder from `splatrig live` -> provisional COLMAP dataset.
 
     Frames are chosen along the trajectory (every=None) or every Nth frame; points
     within min_range_m of the LiDAR are dropped; masks/ marks the rig (from the
-    calibrated offset) and people (with person_python or $SPLATRIG_TORCH_PYTHON).
+    calibrated offset) and people (with person_python or $SPLATRIG_TORCH_PYTHON);
+    depths/ holds LiDAR depth maps for depth-supervised training (depth=True);
+    refine=True replaces the LiDAR poses with COLMAP rig SfM poses put into the
+    LiDAR frame, when COLMAP is installed and registers the views (see refine.py).
     progress, if given, is called with the name of each step as it starts.
     """
     from .colorize import colorize, session_panoramas
+    from .depthmaps import write_depth_maps
+    from .refine import refine_poses
     from .export import export_colmap
     from .geometry import Trajectory
     from .glim import import_trajectory, to_glim_bag, write_glim_config
@@ -397,11 +403,29 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
             except ValueError as error:
                 steps["masks"] = static_masks(True)
                 steps["masks"]["people"] = {"masks": 0, "failed": str(error)}
+        refined = False
+        if refine:
+            step("refine")
+            steps["refine"] = refine_poses(work / "dataset", work / "colmap")
+            refined = steps["refine"]["refined"]
+            for name in ("database.db", "images", "masks"):  # keep the log and models
+                path = work / "colmap" / name
+                if path.is_dir():
+                    shutil.rmtree(path)
+                elif path.exists():
+                    path.unlink()
+        if depth:
+            step("depth")
+            steps["depth"] = write_depth_maps(work / "dataset")
+        poses = ("camera poses refined by COLMAP from the images; scale and gravity from "
+                 "the LiDAR trajectory" if refined else
+                 f"camera translation {offset_source}, not verified against the images "
+                 "(rig uncalibrated)")
         summary = {"capture": str(capture), "provisional": True,
                    "dataset": str(output / "dataset"),
                    "camera_offset_m": list(camera_offset), "camera_offset_source": offset_source,
-                   "reasons": [f"camera translation {offset_source}, not verified against "
-                               "the images (rig uncalibrated)",
+                   "pose_source": "colmap_rig_sfm_aligned_to_lidar" if refined else "lidar_slam",
+                   "reasons": [poses,
                                f"camera clock from {method}; exposure timing not verified"],
                    "steps": steps}
         write_json(work / "process.json", summary)
