@@ -23,7 +23,7 @@ import time
 from .calcoach import CalibrationCoach
 from .gopro import GoPro, PreviewDecoder
 from .livox import assess_clock
-from .liveslam import GLIM_POINTS_TOPIC, GlimProcess, SlamState, cloud_points
+from .liveslam import GLIM_POINTS_TOPIC, GlimProcess, SlamState, cloud_bytes
 from .library import Library
 from .processing import Processor
 from .scanguide import ScanGuide
@@ -48,18 +48,24 @@ class LidarState:
         self.no_return = 0
 
     def add_frame(self, message, received=None):
-        received = time.time() if received is None else received
+        """A deserialized CustomMsg (tests, and consoles without numpy)."""
         offsets = [int(p.offset_time) for p in message.points]
         steps = Counter(b - a for a, b in zip(offsets, offsets[1:]))
         backwards = bool(offsets) and (any(b < a for a, b in zip(offsets, offsets[1:])) or
                                        max(offsets) >= 2**31)
         data, count = pack_points(message.points)
+        self.add_packed(int(message.timebase), steps, backwards, data, count, len(offsets),
+                        received)
+
+    def add_packed(self, timebase, steps, backwards, data, count, total, received=None):
+        """One frame: offset-time steps, packed returned points and the point count."""
+        received = time.time() if received is None else received
         with self.lock:
             self.frames.append(data)
-            self.clock.append((int(message.timebase), steps, backwards))
+            self.clock.append((int(timebase), steps, backwards))
             self.lidar_times.append(received)
             self.last_points = count
-            self.no_return = len(offsets) - count
+            self.no_return = total - count
 
     def add_imu(self, received=None):
         with self.lock:
@@ -615,9 +621,27 @@ def start_ros(lidar: LidarState, lidar_topic: str, imu_topic: str,
         from livox_ros_driver2.msg import CustomMsg
     except ImportError as error:
         raise ValueError(ros_import_error(error)) from error
+    try:  # numpy comes with ROS 2; without it, frames are deserialized point by point
+        from . import livoxcdr
+        import numpy  # noqa: F401
+        from builtin_interfaces.msg import Time
+        from std_msgs.msg import Header
+    except ImportError:
+        livoxcdr = None
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = Node("splatrig_live")
-    receive = lidar.add_frame
+    raw = livoxcdr is not None
+
+    def frame_stats(frame):
+        steps, backwards = livoxcdr.offset_steps(frame.points)
+        data, count = livoxcdr.view_points(frame.points)
+        lidar.add_packed(frame.timebase, steps, backwards, data, count, len(frame.points))
+
+    def receive(message):
+        if raw:
+            frame_stats(livoxcdr.parse(message))
+        else:
+            lidar.add_frame(message)
     if slam is not None:
         from .glim import TIMED_FIELDS, TIMED_POINT, pack_timed_points
         fields = [PointField(name=name, offset=offset, datatype=PointField.FLOAT32, count=1)
@@ -625,15 +649,24 @@ def start_ros(lidar: LidarState, lidar_topic: str, imu_topic: str,
         glim_points = node.create_publisher(PointCloud2, GLIM_POINTS_TOPIC,
                                             qos_profile_sensor_data)
 
-        def receive(message):
-            data, count = pack_timed_points(message.points)
-            cloud = PointCloud2(header=message.header, height=1, width=count, fields=fields,
+        def publish(header, data, count):
+            cloud = PointCloud2(header=header, height=1, width=count, fields=fields,
                                 is_bigendian=False, point_step=TIMED_POINT.size,
                                 row_step=TIMED_POINT.size * count, is_dense=True)
             cloud.data = data
             if rclpy.ok():
                 glim_points.publish(cloud)
-            lidar.add_frame(message)
+
+        def receive(message):
+            if raw:
+                frame = livoxcdr.parse(message)
+                header = Header(stamp=Time(sec=frame.sec, nanosec=frame.nanosec),
+                                frame_id=frame.frame_id)
+                publish(header, *livoxcdr.timed_points(frame.points))
+                frame_stats(frame)
+            else:
+                publish(message.header, *pack_timed_points(message.points))
+                lidar.add_frame(message)
 
         def odometry(message):
             p, q = message.pose.pose.position, message.pose.pose.orientation
@@ -642,15 +675,15 @@ def start_ros(lidar: LidarState, lidar_topic: str, imu_topic: str,
                 guide.add_pose((p.x, p.y, p.z), (q.w, q.x, q.y, q.z), scan=slam.latest_points)
         node.create_subscription(Odometry, "/glim_ros/odom_corrected", odometry, 10)
         node.create_subscription(PointCloud2, "/glim_ros/aligned_points_corrected",
-                                 lambda message: slam.add_scan(cloud_points(message)), 10)
+                                 lambda message: slam.add_scan_bytes(cloud_bytes(message)), 10)
 
         def count_publishers():
             # More than one means another GLIM writes into the same live map.
             slam.publishers = node.count_publishers("/glim_ros/odom_corrected")
         node.create_timer(2.0, count_publishers)
-    node.create_subscription(CustomMsg, lidar_topic, receive, qos_profile_sensor_data)
-    # A LiDAR callback takes tens of ms; a deep IMU queue keeps 200 Hz samples
-    # from being discarded while it runs.
+    node.create_subscription(CustomMsg, lidar_topic, receive, qos_profile_sensor_data, raw=raw)
+    # A LiDAR callback takes tens of ms without numpy; a deep IMU queue keeps 200 Hz
+    # samples from being discarded while it runs.
     imu_qos = QoSProfile(depth=200, reliability=ReliabilityPolicy.BEST_EFFORT)
 
     def imu(message):

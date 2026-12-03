@@ -358,18 +358,25 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
   map, route and pose and restarts GLIM, so drift from earlier scans or from time
   between scans does not carry over. GLIM needs a few seconds to start, which is
   why scans begin by holding still.
+  Datasets were never affected: each is rebuilt by its own offline GLIM run.
+  Checked by replaying a recorded bag into a console and recording twice: the map
+  emptied at each start and was tracked again within 6 s, with one GLIM throughout.
 - The map and route grow only while a scan is recorded. After Stop they stay as
   recorded, for review; between scans only the newest scan and the pose update.
   Before 2026-12-03 the idle console kept adding to them. They took in the drift of
   a rig carried around, and the page downloaded the whole map every second
-  (1.1 MB/s at 68k voxels). Idle console memory fell from 238 MB to 99 MB.
-- Idle, the console process uses about 40% of a core either way (39% before the
-  change, 41% after). Nearly all of it is in the thread that runs the ROS callbacks:
-  each LiDAR frame of about 20k points is handled point by point in Python, to
-  repack it for GLIM and to check its time stamps.
-  Datasets were never affected: each is rebuilt by its own offline GLIM run.
-  Checked by replaying a recorded bag into a console and recording twice: the map
-  emptied at each start and was tracked again within 6 s, with one GLIM throughout.
+  (1.1 MB/s at 68k voxels). Idle console memory fell from 238 MB to 99 MB; CPU did
+  not change (39% of a core before, 41% after).
+- The console reads each LiDAR frame from its serialized form (`livoxcdr.py`).
+  - rclpy took 33 ms to turn a frame's 20k points into Python objects, and packing
+    them for GLIM, the page and the clock check took 7 ms more. That was about 40% of
+    a core at 10 Hz, recording or not.
+  - Reading the frame with numpy and packing whole arrays takes 0.5 ms. On 100
+    frames of a real scan the output matched the old code byte for byte.
+  - A side console receiving the LiDAR and IMU this way used 6.5% of a core. The
+    full console with live SLAM, idle, went from 41% to 7.5% (GLIM is a separate
+    process, about 19%).
+  - numpy comes with ROS 2. Without it the console falls back to the old path.
 - Checked with Playwright and Chrome at 1280×800 and 390×844 on copies of real
   datasets: library, search, detail, preview, a photo laid over its points (walls,
   monitors and the desk line up), and leaving the preview, with no page errors.

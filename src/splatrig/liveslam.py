@@ -63,6 +63,17 @@ def cloud_points(message):
                one.unpack_from(data, start + intensity[0])[0] if intensity else 0.0)
 
 
+def cloud_bytes(message) -> bytes:
+    """MAP_POINT records of a PointCloud2; GLIM's own layout is copied as it is."""
+    offsets = {field.name: (field.offset, field.datatype) for field in message.fields}
+    if message.point_step == MAP_POINT.size and \
+            [offsets.get(k) for k in ("x", "y", "z", "intensity")] == [(0, 7), (4, 7), (8, 7),
+                                                                     (12, 7)]:
+        data = bytes(message.data)
+        return data[:MAP_POINT.size * (len(data) // MAP_POINT.size)]
+    return b"".join(MAP_POINT.pack(*point) for point in cloud_points(message))
+
+
 def voxel_key(x: float, y: float, z: float, size: float) -> int:
     """One integer per voxel (21 bits per axis, about ±52 km at 5 cm)."""
     bias = 1 << 20
@@ -125,10 +136,15 @@ class SlamState:
                 self.revision += 1
 
     def add_scan(self, points, received=None):
-        """Add one map-frame scan; the newest pose is taken as the sensor position."""
-        now = time.time() if received is None else received
+        """Add one map-frame scan of (x, y, z, intensity) points."""
         points = list(points)
-        scan = struct.pack(f"<{4 * len(points)}f", *(v for p in points for v in p))
+        self.add_scan_bytes(struct.pack(f"<{4 * len(points)}f",
+                                        *(v for p in points for v in p)), received)
+
+    def add_scan_bytes(self, scan: bytes, received=None):
+        """Add one map-frame scan of MAP_POINT records; the newest pose is taken as the
+        sensor position. Between scans only the newest-scan view is updated."""
+        now = time.time() if received is None else received
         new = bytearray()
         with self.lock:
             self.latest = scan
@@ -138,7 +154,7 @@ class SlamState:
             origin = self.pose.translation if self.pose else None
             near = self.near_m ** 2
             voxels, pending, size = self.voxels, self.pending, self.voxel
-            for x, y, z, i in points:
+            for x, y, z, i in MAP_POINT.iter_unpack(scan):
                 if origin is not None and ((x - origin[0]) ** 2 + (y - origin[1]) ** 2 +
                                            (z - origin[2]) ** 2) < near:
                     continue
