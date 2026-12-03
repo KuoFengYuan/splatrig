@@ -305,6 +305,7 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
         """
         if slam is not None:
             slam.reset()
+            slam.collect(True)
         if glim is None:
             return
 
@@ -333,6 +334,8 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
         if coach is not None:
             coach.cancel()
         result = recorder.stop()
+        if slam is not None:
+            slam.collect(False)  # the scan's map and route stay as recorded
         if guide is not None:
             guide.stop()
         if library is not None and recorder.folder is not None:
@@ -712,7 +715,9 @@ def serve(port: int, captures: Path, gopro_host: str | None, lidar_topic: str,
         processor.save_settings()
     calibration = processor.calibration()
     camera_offset = tuple(processor.settings["camera_offset"])
-    slam = SlamState(camera=camera_mount(calibration, camera_offset)) if live_slam else None
+    # Idle until the first scan: the map and route grow only while recording.
+    slam = SlamState(camera=camera_mount(calibration, camera_offset), collecting=False) \
+        if live_slam else None
     if slam is not None:
         def remount(path, offset):
             slam.camera = camera_mount(path, offset)

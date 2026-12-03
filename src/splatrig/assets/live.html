@@ -514,9 +514,13 @@ async function points() {
   } catch (e) { /* server restarting */ } finally { fetching = false; }
 }
 setInterval(points, 150);
-let mapFetching = false;
+let mapFetching = false, mapRevision = null;
 async function mapData() {
-  if (viewMode !== "map" || mapFetching) return; mapFetching = true;
+  if (viewMode !== "map" || mapFetching) return;
+  // The map and route change only while a scan is recorded; skip unchanged downloads.
+  const revision = S && S.slam ? S.slam.map_revision : undefined;
+  if (revision !== undefined && revision === mapRevision) return;
+  mapFetching = true;
   try {
     const [m, r] = await Promise.all([fetch("/api/map", {cache: "no-store"}), fetch("/api/route", {cache: "no-store"})]
       .map((p) => p.then((x) => x.arrayBuffer())));
@@ -525,6 +529,7 @@ async function mapData() {
     route = new Float32Array(r, 4, rn * 3);
     gl.bindBuffer(gl.ARRAY_BUFFER, routeBuf); gl.bufferData(gl.ARRAY_BUFFER, route, gl.DYNAMIC_DRAW);
     mapCount = mn; routeCount = rn; if (mn) $("hint").hidden = true; redraw();
+    mapRevision = revision;
   } catch (e) { /* server restarting */ } finally { mapFetching = false; }
 }
 setInterval(mapData, 1000);

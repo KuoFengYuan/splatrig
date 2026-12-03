@@ -148,6 +148,29 @@ class ServerTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_live_map_grows_only_while_recording(self):
+        slam = SlamState(collecting=False)
+        server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                     make_handler(self.lidar, self.camera, self.recorder, slam))
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base, self.base = self.base, f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            self.assertFalse(json.loads(self.request("/api/status")[1])["slam"]["map_collecting"])
+            self.assertEqual(self.request("/api/record/start", "POST")[0], 200)
+            self.assertTrue(slam.collecting)
+            folder = self.recorder.folder
+            deadline = time.monotonic() + 10
+            while (b"recording" not in (folder / "lidar-record.log").read_bytes() and
+                   time.monotonic() < deadline):
+                time.sleep(0.05)
+            self.assertEqual(self.request("/api/record/stop", "POST")[0], 200)
+            self.assertFalse(slam.collecting)
+        finally:
+            self.base = base
+            server.shutdown()
+            server.server_close()
+
     def test_client_disconnect_is_quiet(self):
         base = make_handler(self.lidar, self.camera, self.recorder)
 

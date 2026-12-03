@@ -65,6 +65,38 @@ class SlamStateTests(unittest.TestCase):
         self.assertIsNone(status["odom_publishers"])
         self.assertEqual(state.pose_status(now=10.5), {"odom_age_s": 0.1, "pose": status["pose"]})
 
+    def test_map_and_route_grow_only_while_collecting(self):
+        state = SlamState(voxel=0.1, collecting=False)
+        scan = [(1, 0, 0, 1), (0, 2, 0, 2)]
+        start = state.status(now=0)["map_revision"]
+        for t in (0, 1, 2):
+            state.add_scan(scan, received=t)
+            state.add_odometry((0.1 * t, 0, 0), (1, 0, 0, 0), received=t)
+        status = state.status(now=2)
+        self.assertEqual((status["map_voxels"], status["map_pending"]), (0, 0))
+        self.assertEqual(status["map_revision"], start)  # nothing for the page to fetch
+        self.assertFalse(status["map_collecting"])
+        self.assertEqual(struct.unpack_from("<I", state.route_payload())[0], 0)
+        self.assertEqual(struct.unpack_from("<I", state.scan_payload())[0], 2)  # live view
+        self.assertEqual(status["pose"]["translation"], [0.2, 0.0, 0.0])
+        state.collect(True)
+        state.add_scan(scan, received=3)
+        state.add_scan(scan, received=4)
+        state.add_odometry((0.5, 0, 0), (1, 0, 0, 0), received=4)
+        grown = state.status(now=4)
+        self.assertEqual(grown["map_voxels"], 2)
+        self.assertGreater(grown["map_revision"], start)
+        state.collect(False)  # stopped: the scan's map and route stay as they were
+        state.add_scan([(5, 5, 5, 1)], received=5)
+        state.add_scan([(5, 5, 5, 1)], received=6)
+        state.add_odometry((3, 0, 0), (1, 0, 0, 0), received=6)
+        frozen = state.status(now=6)
+        self.assertEqual((frozen["map_voxels"], frozen["map_revision"]),
+                         (2, grown["map_revision"]))
+        self.assertEqual(struct.unpack_from("<I", state.route_payload())[0], 1)
+        state.reset()
+        self.assertGreater(state.status(now=6)["map_revision"], grown["map_revision"])
+
     def test_transient_and_near_returns_stay_out_of_the_map(self):
         state = SlamState(voxel=0.1, near_m=0.6, confirm_s=0.5, pending_s=10)
         state.add_odometry((10, 0, 0), (1, 0, 0, 0), received=0)
