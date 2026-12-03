@@ -311,6 +311,25 @@ if __name__ == "__main__":
 
 
 class VoxelizeTests(unittest.TestCase):
+    def test_pool_workers_drop_the_console_signal_handlers(self):
+        import subprocess
+        script = (
+            "import multiprocessing, signal, sys\n"
+            "from splatrig.session import quiet_worker\n"
+            "def interrupt(signum, frame):\n"
+            "    raise KeyboardInterrupt\n"
+            "def handler(_):\n"
+            "    return signal.getsignal(signal.SIGTERM) == signal.SIG_DFL\n"
+            "signal.signal(signal.SIGTERM, interrupt)  # as the live console does\n"
+            "with multiprocessing.get_context('fork').Pool(2, quiet_worker) as pool:\n"
+            "    print(all(pool.map(handler, range(4))))\n")
+        result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                                env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve()
+                                                                     .parent.parent / "src")},
+                                timeout=60)
+        self.assertEqual(result.stdout.strip(), "True")
+        self.assertNotIn("KeyboardInterrupt", result.stderr)
+
     def test_parallel_voxels_match_the_sequential_pass(self):
         import math
         import random

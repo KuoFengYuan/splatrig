@@ -179,7 +179,8 @@ def visible_by_view(points, poses, size, params, workers=None):
     import multiprocessing
     _SHARED["points"] = points  # inherited by the forked workers, not pickled per job
     try:
-        with multiprocessing.get_context("fork").Pool(workers) as pool:
+        from .session import quiet_worker
+        with multiprocessing.get_context("fork").Pool(workers, quiet_worker) as pool:
             return pool.map(_visible, jobs, chunksize=max(1, len(jobs) // (4 * workers)))
     finally:
         _SHARED.clear()

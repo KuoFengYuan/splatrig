@@ -162,6 +162,18 @@ def _voxel_range(bounds):
     return voxels
 
 
+def quiet_worker():
+    """Pool initializer: a forked worker takes the default signal handling.
+
+    The live console turns SIGTERM into KeyboardInterrupt for its own cleanup. Its
+    processing workers inherited that and printed a traceback when their pool was
+    closed after the work was done.
+    """
+    import signal
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, signal.SIG_DFL)
+
+
 def voxelize_parallel(path: Path, trajectory, T_rig_lidar, voxel_size, workers=None,
                       min_parallel=200_000):
     """Voxel sums of a binary point log on several processes, merged in record order.
@@ -187,7 +199,7 @@ def voxelize_parallel(path: Path, trajectory, T_rig_lidar, voxel_size, workers=N
         if workers == 1:
             parts = [_voxel_range(b) for b in bounds]
         else:
-            with multiprocessing.get_context("fork").Pool(workers) as pool:
+            with multiprocessing.get_context("fork").Pool(workers, quiet_worker) as pool:
                 parts = pool.map(_voxel_range, bounds)
     finally:
         _VOXEL_JOB.clear()
