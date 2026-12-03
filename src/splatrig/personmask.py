@@ -26,6 +26,11 @@ overlaps that place and is not much larger, so it cannot take in the scene. The
 Mask R-CNN masks are kept as well. Without SAM, the place itself is ignored,
 widened by three times `dilate`.
 
+Near the operator's usual place, weaker person detections (from `weak_score`) are
+outlined as well: Mask R-CNN scored the operator's shoulder seen from behind at
+0.36–0.45. Elsewhere only `score` counts, so a jacket hung on a chair is not
+taken for a person more often than before.
+
 This module runs in a separate Python with torch and torchvision, started by the
 pipeline as `python -m splatrig.personmask`; the offline core never imports torch.
 """
@@ -44,10 +49,11 @@ SAM_CHECKPOINT = "SPLATRIG_SAM2_CHECKPOINT"
 SAM_URL = ("https://dl.fbaipublicfiles.com/segment_anything_2/092824/"
            "sam2.1_hiera_base_plus.pt")
 SAM_CONFIG = "configs/sam2.1/sam2.1_hiera_b+.yaml"
+COARSE = 4  # person masks kept for the second pass at 1/COARSE of the image size
 
 
 def run(dataset: Path, python: str | None = None, rotate_cameras=(), score=0.5, dilate=12,
-        operator_share=0.25, segmenter="auto", command=None) -> dict:
+        operator_share=0.25, segmenter="auto", weak_score=0.3, command=None) -> dict:
     """Start the helper in `python` (or $SPLATRIG_TORCH_PYTHON) and return its report."""
     python = python or os.environ.get(TORCH_PYTHON)
     if not python and command is None:
@@ -57,7 +63,8 @@ def run(dataset: Path, python: str | None = None, rotate_cameras=(), score=0.5, 
     environment = {**os.environ, "PYTHONPATH": package + os.pathsep +
                    os.environ.get("PYTHONPATH", "")}
     argv = (command or [python, "-m", "splatrig.personmask"]) + [
-        str(dataset), "--score", str(score), "--dilate", str(dilate),
+        str(dataset), "--score", str(score), "--weak-score", str(weak_score),
+        "--dilate", str(dilate),
         "--operator-share", str(operator_share), "--segmenter", segmenter,
         "--rotate-cameras", ",".join(str(c) for c in rotate_cameras)]
     result = subprocess.run(argv, capture_output=True, text=True, env=environment)
@@ -72,6 +79,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m splatrig.personmask")
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--score", type=float, default=0.5)
+    parser.add_argument("--weak-score", type=float, default=0.3)
     parser.add_argument("--dilate", type=int, default=12)
     parser.add_argument("--rotate-cameras", default="")
     parser.add_argument("--operator-share", type=float, default=0.25)
@@ -89,16 +97,23 @@ def main(argv=None) -> int:
     person = MaskRCNN_ResNet50_FPN_V2_Weights.DEFAULT.meta["categories"].index("person")
     rotate = {int(c) for c in args.rotate_cameras.split(",") if c}
 
+    floor = min(args.score, args.weak_score)
+
     def instances(image):
-        """One boolean mask per person found."""
+        """(boolean mask, score) per person found at `floor` or above."""
         with torch.no_grad():
             found = model([image.float() / 255])[0]
-        keep = (found["labels"] == person) & (found["scores"] >= args.score)
-        return list(found["masks"][keep, 0] > 0.5)
+        keep = (found["labels"] == person) & (found["scores"] >= floor)
+        return [(m > 0.5, float(s)) for m, s in zip(found["masks"][keep, 0],
+                                                     found["scores"][keep])]
 
     def box(mask):
         rows, columns = torch.nonzero(mask.any(1)), torch.nonzero(mask.any(0))
         return [int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1]
+
+    def prompt(mask):
+        """What the second pass needs of one person: its box and a coarse copy."""
+        return {"box": box(mask), "coarse": mask[::COARSE, ::COARSE].cpu()}
 
     sam, sam_note = None, None
     if args.segmenter != "maskrcnn":
@@ -112,21 +127,23 @@ def main(argv=None) -> int:
     started = time.time()
     folder = args.dataset / "masks"
     folder.mkdir(exist_ok=True)
-    fractions, records, counts, boxes = {}, [], {}, {}
+    fractions, records, counts, people, weak = {}, [], {}, {}, {}
     with (args.dataset / "image-poses.jsonl").open(encoding="utf-8") as stream:
         records = [json.loads(line) for line in stream if line.strip()]
     for record in records:
         name = Path(record["image_path"]).name
         image = read_image(str(args.dataset / "images" / name), ImageReadMode.RGB).to(device)
-        masks = instances(image)
+        detected = instances(image)
         if record["camera_id"] in rotate:
             for turns in (1, 2, 3):
                 turned = torch.rot90(image, turns, (1, 2))
-                masks += [torch.rot90(m, -turns, (0, 1)) for m in instances(turned)]
+                detected += [(torch.rot90(m, -turns, (0, 1)), s) for m, s in instances(turned)]
+        masks = [m for m, s in detected if s >= args.score and m.any()]
         found = torch.zeros(image.shape[1:], dtype=torch.bool, device=device)
         for mask in masks:
             found |= mask
-        boxes[name] = [box(m) for m in masks if m.any()]
+        people[name] = [prompt(m) for m in masks]
+        weak[name] = [prompt(m) for m, s in detected if s < args.score and m.any()]
         if args.dilate > 0:
             size = 2 * args.dilate + 1
             found = F.max_pool2d(found[None, None].float(), size, 1, args.dilate)[0, 0] > 0
@@ -146,6 +163,7 @@ def main(argv=None) -> int:
     # Second pass: the operator's usual place in each view, for photos the detector
     # missed; with SAM, an exact outline of every person as well.
     zones, extended, prompts = {}, 0, {"operator_accepted": 0, "operator_rejected": 0}
+    weak_used = 0
     zone_of = {}
     for camera, total in counts.items():
         core = total >= max(2, args.operator_share * len(fractions[camera]))
@@ -158,18 +176,30 @@ def main(argv=None) -> int:
     for record in records:
         core, zone = zone_of[record["camera_id"]]
         name = Path(record["image_path"]).name
-        if not zone.any() and (sam is None or not boxes[name]):
+        near = []  # weaker detections lying mostly in the operator's usual place
+        if core.any():
+            coarse_core = core[::COARSE, ::COARSE].cpu()
+            near = [p for p in weak[name]
+                    if float((p["coarse"] & coarse_core).sum()) >= 0.3 * float(p["coarse"].sum())]
+        weak_used += len(near)
+        outlined = people[name] + near
+        if not zone.any() and not outlined:
             continue
         target = folder / name
         keep = decode_png(torch.frombuffer(bytearray(target.read_bytes()), dtype=torch.uint8),
                           ImageReadMode.GRAY)[0].to(device)
         add = zone.clone()
-        if sam is not None and (boxes[name] or core.any()):  # nothing to outline otherwise
+        if sam is not None and (outlined or core.any()):  # nothing to outline otherwise
             image = read_image(str(args.dataset / "images" / name), ImageReadMode.RGB)
-            outline, accepted = sam_people(sam, image, boxes[name], core)
+            outline, accepted = sam_people(sam, image, [p["box"] for p in outlined], core)
             add |= outline.to(device)
             if accepted is not None:
                 prompts["operator_accepted" if accepted else "operator_rejected"] += 1
+        elif near:  # Mask R-CNN alone: the weaker detections as found
+            for p in near:
+                add |= F.interpolate(p["coarse"][None, None].float(), size=tuple(add.shape),
+                                     mode="nearest")[0, 0].to(device) > 0
+        if sam is not None or near:
             if args.dilate > 0:
                 size = 2 * args.dilate + 1
                 add = F.max_pool2d(add[None, None].float(), size, 1, args.dilate)[0, 0] > 0
@@ -184,7 +214,8 @@ def main(argv=None) -> int:
               "device": device, "score": args.score, "dilate_px": args.dilate,
               "rotated_cameras": sorted(rotate), "seconds": round(time.time() - started, 1),
               "operator_share": args.operator_share, "operator_zone_by_camera": zones,
-              "images_extended_by_zone": extended,
+              "images_extended_by_zone": extended, "weak_score": args.weak_score,
+              "weak_operator_detections": weak_used,
               "segmenter": "Mask R-CNN boxes refined by SAM 2.1 (hiera base+)" if sam
               else "Mask R-CNN", "sam_note": sam_note,
               "operator_prompts": prompts if sam else None,
