@@ -10,6 +10,7 @@ from __future__ import annotations
 import array
 from dataclasses import dataclass
 import json
+import os
 import math
 from pathlib import Path
 import re
@@ -278,7 +279,9 @@ def panorama_views(source: Path, destination: Path, *, layout="cube", views_file
         frames = []
         for view in views:
             (root / "images" / view.name).mkdir(parents=True)
-        for item in records:
+
+        def cut(item):
+            """One ffmpeg run per panorama; runs are independent, so several go at once."""
             labels = [f"[v{index}]" for index in range(len(views))]
             graph = f"[0:v]format=rgb24,split={len(views)}{''.join(labels)};" + ";".join(
                 f"{label}{view.ffmpeg_filter(size, fov_deg, interp)}[o{index}]"
@@ -292,6 +295,13 @@ def panorama_views(source: Path, destination: Path, *, layout="cube", views_file
                 command += ["-map", f"[o{index}]", "-frames:v", "1", "-pix_fmt", "rgb24",
                             "-n", str(root / name)]
             run_tool(command)
+            return outputs
+
+        from concurrent.futures import ThreadPoolExecutor
+        workers = max(1, min(len(records), (os.cpu_count() or 2) // 2, 8))
+        with ThreadPoolExecutor(workers) as pool:
+            written = list(pool.map(cut, records))
+        for item, outputs in zip(records, written):
             for index, name in enumerate(outputs):
                 if png_size(root / name) != (size, size):
                     raise ValueError(f"{name}: ffmpeg wrote unexpected dimensions")

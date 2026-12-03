@@ -67,10 +67,12 @@ class CheckTests(unittest.TestCase):
 
     def test_ready_machine(self):
         results = self.run_checks([SUDO, PTP, DRIVER])
-        # Person masks are optional; without SPLATRIG_TORCH_PYTHON they only warn.
-        self.assertTrue(all(c.level == "ok" for c in results if c.name != "Person masks"),
+        # Person masks and pose refinement are optional; missing, they only warn.
+        optional = ("Person masks", "Pose refinement")
+        self.assertTrue(all(c.level == "ok" for c in results if c.name not in optional),
                         format_checks(results))
         self.assertEqual([c.level for c in results if c.name == "Person masks"], ["warn"])
+        self.assertEqual(len([c for c in results if c.name == "Pose refinement"]), 1)
         found = {c.name: c.detail for c in results}
         self.assertIn("172.24.132.51", found["MAX2"])
         self.assertIn("reused", found["Livox driver process"])
@@ -137,11 +139,23 @@ class PersonCheckTests(unittest.TestCase):
         from splatrig.startup import person_check
         self.assertEqual(person_check({}).level, "warn")
         ok = person_check({"SPLATRIG_TORCH_PYTHON": "py"}, run=lambda: NS(returncode=0, stdout="True\n"))
-        self.assertEqual((ok.level, ok.detail), ("ok", "torch with CUDA"))
+        self.assertEqual(ok.level, "ok")
+        self.assertIn("without SAM 2.1", ok.detail)
+        sam = person_check({"SPLATRIG_TORCH_PYTHON": "py"},
+                           run=lambda: NS(returncode=0, stdout="True True\n"))
+        self.assertEqual((sam.level, sam.detail), ("ok", "torch with CUDA, SAM 2.1"))
         cpu = person_check({"SPLATRIG_TORCH_PYTHON": "py"}, run=lambda: NS(returncode=0, stdout="False\n"))
         self.assertEqual(cpu.level, "warn")
         missing = person_check({"SPLATRIG_TORCH_PYTHON": "py"}, run=lambda: NS(returncode=1, stdout=""))
         self.assertIn("lacks torch", missing.detail)
+
+    def test_colmap_environment(self):
+        import sys
+        from splatrig.startup import colmap_check
+        self.assertEqual(colmap_check({}, which=lambda name: None).level, "warn")
+        found = colmap_check({"SPLATRIG_COLMAP": sys.executable})
+        self.assertEqual((found.level, found.detail), ("ok", f"COLMAP at {sys.executable}"))
+        self.assertEqual(colmap_check({"SPLATRIG_COLMAP": "/nonexistent/colmap"}).level, "warn")
 
 
 if __name__ == "__main__":

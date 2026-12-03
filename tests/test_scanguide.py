@@ -61,6 +61,31 @@ class GuideTests(unittest.TestCase):
         guide.stop()
         self.assertFalse(guide.status(now=1.6)["recording"])
 
+    def test_alarm_only_for_a_sustained_fast_stretch(self):
+        guide = ScanGuide()
+        guide.start(now=0)
+        guide.add_pose((0, 0, 0), yaw(0), received=0)
+        for i in range(1, 16):  # a 1.5 s corner at 60 deg/s
+            guide.add_pose((0, 0, 0), yaw(6 * i), received=0.1 * i)
+        status = guide.status(now=1.5)
+        self.assertEqual((status["too_fast"], status["too_fast_alarm"]), (True, False))
+        self.assertGreaterEqual(status["too_fast_s"], 1.0)
+        for i in range(16, 31):  # still turning after 3 s
+            guide.add_pose((0, 0, 0), yaw(6 * i), received=0.1 * i)
+        status = guide.status(now=3.0)
+        self.assertEqual((status["too_fast"], status["too_fast_alarm"]), (True, True))
+        guide.add_pose((0, 0, 0), yaw(180), received=3.1)  # stops: photo taken
+        guide.add_pose((0, 0, 0), yaw(180), received=3.5)
+        self.assertFalse(guide.status(now=3.5)["too_fast_alarm"])
+
+    def test_tremor_does_not_raise_the_motion_level(self):
+        guide = ScanGuide()
+        guide.start(now=0)
+        for i in range(20):  # +-1.5 deg at 5 Hz: ~30 deg/s over one 0.1 s step
+            guide.add_pose((0, 0, 0), yaw(1.5 if i % 2 else -1.5), received=0.1 * i)
+        status = guide.status(now=1.9)
+        self.assertLess(status["motion_level"], 0.3)
+
     def test_coverage_grows_when_cells_are_seen_from_different_directions(self):
         guide = ScanGuide(sample=1, cell_m=0.5)
         guide.start(now=0)

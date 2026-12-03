@@ -79,7 +79,7 @@ body.alarm #stage::after { content: ""; position: absolute; inset: 0; border: 5p
 .shutter circle { fill: none; stroke-width: 5; }
 .shutter .track { stroke: rgba(255, 255, 255, .9); }
 .shutter.active .track { stroke: rgba(255, 255, 255, .25); }
-.shutter .ring { stroke: var(--bad); stroke-linecap: round; stroke-dasharray: 238.76; stroke-dashoffset: 238.76; transition: stroke-dashoffset .4s; }
+.shutter .ring { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 238.76; stroke-dashoffset: 238.76; transition: stroke-dashoffset .4s; }
 .shutter .core { position: absolute; inset: 12px; border-radius: 50%; background: var(--rec); transition: all .2s; }
 .shutter.active .core { inset: 26px; border-radius: 8px; }
 .shutter-label { font-size: 13px; text-shadow: var(--shadow); }
@@ -158,17 +158,56 @@ details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid
 .rename input { flex: 1; }
 .preview-bar { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 12px; background: var(--panel);
   border: 1px solid var(--accent); font-size: 13px; }
-.strip { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 6px; overflow-x: auto; padding: 10px 14px max(12px, env(safe-area-inset-bottom));
-  background: linear-gradient(transparent, rgba(0, 0, 0, .8)); }
-.strip button { flex: none; padding: 0; border: 2px solid transparent; border-radius: 8px; background: #111; overflow: hidden; }
+.ds-panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 12px max(10px, env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, rgba(0, 0, 0, .85) 30%); display: grid; gap: 8px; }
+.ds-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.ds-info { display: grid; min-width: 0; flex: 1 1 200px; text-shadow: var(--shadow); }
+.ds-info b { font-size: 14px; } .ds-info span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); font-size: 22px; line-height: 1; }
+.ds-dirs { display: flex; flex-wrap: wrap; gap: 4px; }
+.ds-dirs button { min-height: 30px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+.ds-dirs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+.ds-opacity { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.ds-opacity input { width: 110px; }
+.strip { display: flex; gap: 6px; overflow-x: auto; scroll-behavior: smooth; padding-bottom: 2px; }
+.strip button { flex: none; position: relative; padding: 0; border: 2px solid transparent; border-radius: 8px; background: #111; overflow: hidden; }
+.strip button span { position: absolute; left: 4px; top: 3px; padding: 0 5px; border-radius: 6px; background: rgba(0, 0, 0, .65); font-size: 11px; }
 .strip button[aria-current="true"] { border-color: var(--accent); }
 .photo-overlay { position: absolute; top: 0; bottom: 0; left: 50%; height: 100%; width: auto; transform: translateX(-50%);
   pointer-events: none; opacity: .5; }
 .preview-bar input[type=range] { width: 110px; }
 #preview-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46vw; }
 .preview-bar label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.strip img { display: block; width: 112px; height: 112px; object-fit: cover; }
+.strip img { display: block; width: 104px; height: 78px; object-fit: cover; }
 .path { font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; color: var(--muted); margin: 0 0 12px; }
+
+/* guided calibration */
+.coach-chip { justify-self: auto; border-color: var(--accent); }
+.devices .small { margin-top: 8px; width: 100%; }
+.coach { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -56%); width: min(400px, calc(100vw - 32px));
+  padding: 16px 18px 14px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); text-align: center;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, .5); }
+.coach h2 { margin: 4px 0 4px; font-size: 22px; }
+.coach p { margin: 0 0 12px; color: var(--muted); font-size: 13px; min-height: 1.35em; }
+.coach .glyph { width: 96px; height: 96px; display: block; margin: 0 auto; fill: none; stroke: currentColor; stroke-width: 2.2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.coach .glyph .arc { stroke: var(--accent); }
+.coach .glyph g { transform-box: fill-box; transform-origin: center; }
+.coach[data-motion="yaw"] .glyph g { animation: c-yaw 1.3s ease-in-out infinite; }
+.coach[data-motion="pitch"] .glyph g { animation: c-pitch 1.3s ease-in-out infinite; }
+.coach[data-motion="roll"] .glyph g { animation: c-roll 1.3s ease-in-out infinite; }
+@keyframes c-yaw { 0%, 100% { transform: scaleX(1); } 25% { transform: translateX(-5px) scaleX(.45); } 75% { transform: translateX(5px) scaleX(.45); } }
+@keyframes c-pitch { 0%, 100% { transform: scaleY(1); } 25% { transform: translateY(-5px) scaleY(.5); } 75% { transform: translateY(5px) scaleY(.5); } }
+@keyframes c-roll { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-35deg); } 75% { transform: rotate(35deg); } }
+@media (prefers-reduced-motion: reduce) { .coach .glyph g { animation: none !important; } }
+.coach-bars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 12px; padding: 0; list-style: none;
+  font-size: 12px; text-align: left; }
+.coach-bars li { display: grid; gap: 4px; color: var(--muted); }
+.coach-bars li.now { color: var(--text); } .coach-bars li.done { color: var(--ok); }
+.coach-bars .bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .15); overflow: hidden; }
+.coach-bars .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+.coach-bars li.done .bar i { background: var(--ok); }
+body.coaching .rail, body.coaching .minimap, body.coaching #motion, body.coaching #stats { visibility: hidden; }
 
 @media (max-width: 640px) {
   .top { grid-template-columns: auto 1fr; } .stats { grid-column: 1 / -1; grid-row: 3; justify-self: center; text-align: center; padding: 0; }
@@ -176,8 +215,9 @@ details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid
   .minimap { width: 96px; height: 96px; } .spacer { width: 96px; } .pip { right: 66px; width: 46vw; }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cards { grid-template-columns: minmax(0, 1fr); } .controls { grid-template-columns: 1fr 1fr; }
-  .strip img { width: 84px; height: 84px; }
-  #preview-text { max-width: 24vw; } .preview-bar input[type=range] { width: 64px; }
+  .strip img { width: 76px; height: 58px; } .ds-hint, #ds-hint { display: none; }
+  .ds-opacity input { width: 72px; } .ds-info { flex-basis: 120px; }
+  #preview-text { max-width: 46vw; }
   .preview-bar { max-width: calc(100vw - 112px); gap: 6px; padding-left: 10px; } .preview-bar button { white-space: nowrap; }
 }
 </style>
@@ -186,6 +226,8 @@ details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid
 <div id="stage">
   <canvas id="cloud" tabindex="0" aria-label="Point cloud. Drag or arrow keys to orbit, wheel or +/- to zoom, R to reset."></canvas>
   <div class="shade-top"></div><div class="shade-bottom"></div>
+  <!-- Before the bars and panels in the page, so they are drawn over the photo. -->
+  <img class="photo-overlay" id="photo" alt="" hidden>
   <div class="hint" id="hint">Waiting for the LiDAR…</div>
 
   <header class="top">
@@ -194,9 +236,8 @@ details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid
     <div class="center">
       <div class="timer" id="timer">Ready</div>
       <div class="guide" id="guide" role="status" aria-live="polite"></div>
+      <button class="pill coach-chip" id="calibrate-chip" type="button" hidden>Calibrate the rig</button>
       <div class="preview-bar" id="preview-bar" hidden><span id="preview-text"></span>
-        <label id="photo-label" hidden>Photo <input id="photo-opacity" type="range" min="0" max="100" value="50"
-          aria-label="Photo opacity over the points"></label>
         <button class="secondary small" id="preview-exit" type="button">Exit preview</button></div>
     </div>
     <div class="stats" id="stats"></div>
@@ -210,6 +251,7 @@ details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid
       <li id="d-slam"><span class="dot"></span><span>SLAM —</span></li>
       <li id="d-cal"><span class="dot"></span><span>Calibration —</span></li>
     </ul>
+    <button class="secondary small" id="calibrate-open" type="button">Calibrate the rig</button>
     <p class="note">The map is a preview; datasets are rebuilt from the recording.</p>
   </div>
 
@@ -226,9 +268,27 @@ details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="2"/></svg>Live scan</button>
     <button class="tool" type="button" id="t-camera" aria-pressed="false" title="MAX2 preview">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="12" rx="2"/><circle cx="12" cy="13" r="3"/><path d="M8 7l2-3h4l2 3"/></svg>Camera</button>
+    <button class="tool" type="button" id="t-cams" aria-pressed="true" title="Show where the photos were taken" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="17" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="19" cy="14" r="2"/><path d="M6.5 15.5l4-5M13.6 10.2l3.8 2.6"/></svg>Positions</button>
+    <button class="tool" type="button" id="t-size" title="Point size: small, medium or large" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="2.5"/><circle cx="19" cy="12" r="3.5"/></svg><span id="t-size-label">Points M</span></button>
     <button class="tool" type="button" id="t-captures" aria-pressed="false" title="Your scans: review, process, preview and delete">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/></svg>Scans</button>
   </nav>
+
+  <section class="coach" id="coach" aria-labelledby="coach-title" hidden>
+    <svg class="glyph" viewBox="0 0 96 96" aria-hidden="true">
+      <defs><marker id="tip" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+        <path d="M1 1L9 5L1 9" style="stroke: var(--accent)"/></marker></defs>
+      <path class="arc" id="coach-arc" d="" marker-start="url(#tip)" marker-end="url(#tip)"/>
+      <g><rect x="33" y="22" width="30" height="26" rx="7"/><circle cx="48" cy="35" r="6"/><path d="M40 48v6h16v-6M48 54v22"/></g>
+    </svg>
+    <h2 id="coach-title" aria-live="polite"></h2>
+    <p id="coach-text"></p>
+    <div class="progress" id="coach-hold" role="progressbar" aria-label="Holding still" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+    <ul class="coach-bars" id="coach-bars"></ul>
+    <button class="secondary small" id="coach-cancel" type="button">Cancel calibration</button>
+  </section>
 
   <div class="pip" id="pip" hidden><span>MAX2 preview · not exposure-timed</span></div>
 
@@ -244,8 +304,18 @@ details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid
     </div>
     <div class="spacer"></div>
   </div>
-  <img class="photo-overlay" id="photo" alt="" hidden>
-  <div class="strip" id="strip" role="list" aria-label="Dataset images" hidden></div>
+  <section class="ds-panel" id="ds-panel" aria-label="Dataset photos" hidden>
+    <div class="ds-row">
+      <button class="nav" id="ds-prev" type="button" aria-label="Previous position (left arrow)">‹</button>
+      <div class="ds-info"><b id="ds-pos">Overview</b><span id="ds-hint">Pick a position below to look from where its photos were taken</span></div>
+      <div class="ds-dirs" id="ds-dirs" role="group" aria-label="Viewing direction (up and down arrows)"></div>
+      <label class="ds-opacity" id="photo-label" hidden>Photo <input id="photo-opacity" type="range" min="0" max="100" value="60"
+        aria-label="Photo opacity over the points"></label>
+      <button class="secondary small" id="ds-overview" type="button" title="Back to the whole scan (Esc)">Overview</button>
+      <button class="nav" id="ds-next" type="button" aria-label="Next position (right arrow)">›</button>
+    </div>
+    <div class="strip" id="strip" role="listbox" aria-label="Capture positions"></div>
+  </section>
   <div class="toast" id="err" role="alert"></div>
 
   <section class="sheet" id="sheet" role="dialog" aria-labelledby="sheet-title" hidden>
@@ -287,10 +357,12 @@ const loc = {a: gl.getAttribLocation(prog, "a"), m: gl.getUniformLocation(prog, 
   solid: gl.getUniformLocation(prog, "solid"), zmax: gl.getUniformLocation(prog, "zmax")};
 const cloudBuf = gl.createBuffer(), gridBuf = gl.createBuffer(), mapBuf = gl.createBuffer(),
   routeBuf = gl.createBuffer(), markBuf = gl.createBuffer(), scanBuf = gl.createBuffer(), cellBuf = gl.createBuffer(),
-  dsBuf = gl.createBuffer(), camBuf = gl.createBuffer();
-let dsCount = 0, camCount = 0, preview = null, lookingFrom = null;
+  dsBuf = gl.createBuffer(), posBuf = gl.createBuffer(), pathBuf = gl.createBuffer(), selBuf = gl.createBuffer();
+let dsCount = 0, posCount = 0, selCount = 0, preview = null, lookingFrom = null;
+const POINT_SIZES = [["S", 1.5], ["M", 2.5], ["L", 4]];
+let pointSize = 1;
 let cloudCount = 0, mapCount = 0, routeCount = 0, markCount = 0, scanCount = 0, cellCount = 0, viewMode = "";
-const tools = {follow: true, top: false, cover: false, ceiling: true, live: true, camera: false};
+const tools = {follow: true, top: false, cover: false, ceiling: true, live: true, camera: false, cams: true};
 const target = [0, 0, 0];
 let heading = 0, route = new Float32Array(0), cells = new Float32Array(0);
 const grid = [];
@@ -333,7 +405,7 @@ function draw() {
   const lines = (buffer, count, color, stride, kind) => { if (!count) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.vertexAttribPointer(loc.a, stride / 4 === 3 ? 3 : 4, gl.FLOAT, false, stride, 0);
     gl.uniform1f(loc.u, 0); gl.uniform3fv(loc.solid, color); gl.drawArrays(kind, 0, count); };
-  lines(gridBuf, grid.length / 4, [.22, .24, .28], 16, gl.LINES);
+  if (viewMode !== "dataset") lines(gridBuf, grid.length / 4, [.22, .24, .28], 16, gl.LINES);
   const points = (buffer, count, color, mode, size) => { if (!count) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.vertexAttribPointer(loc.a, 4, gl.FLOAT, false, 16, 0);
     gl.uniform1f(loc.u, color ? 0 : 1); if (color) gl.uniform3fv(loc.solid, color);
@@ -348,8 +420,18 @@ function draw() {
       if (markCount > first) { gl.bindBuffer(gl.ARRAY_BUFFER, markBuf); gl.vertexAttribPointer(loc.a, 3, gl.FLOAT, false, 12, 0);
         gl.uniform1f(loc.u, 0); gl.uniform3fv(loc.solid, color); gl.drawArrays(gl.LINES, first, 2); }
   } else if (viewMode === "dataset") {
-    points(dsBuf, dsCount, null, 4, lookingFrom ? 3 : 2);
-    if (!lookingFrom) lines(camBuf, camCount, [1, .85, .2], 12, gl.LINES);
+    points(dsBuf, dsCount, null, 4, POINT_SIZES[pointSize][1] + (lookingFrom ? 0.5 : 0));
+    if (!lookingFrom && tools.cams) {
+      // Where the photos were taken: one dot per position along the walked path.
+      gl.disable(gl.DEPTH_TEST);
+      lines(pathBuf, posCount, [1, .85, .2], 12, gl.LINE_STRIP);
+      gl.bindBuffer(gl.ARRAY_BUFFER, posBuf); gl.vertexAttribPointer(loc.a, 4, gl.FLOAT, false, 16, 0);
+      gl.uniform1f(loc.u, 0); gl.uniform3fv(loc.solid, [1, .85, .2]); gl.uniform1f(loc.s, 7 * dpr);
+      gl.drawArrays(gl.POINTS, 0, posCount);
+      if (ds.pos >= 0) { gl.uniform3fv(loc.solid, [.04, .52, 1]); gl.uniform1f(loc.s, 12 * dpr); gl.drawArrays(gl.POINTS, ds.pos, 1); }
+      lines(selBuf, selCount, [.3, .7, 1], 12, gl.LINES);
+      gl.enable(gl.DEPTH_TEST);
+    }
   } else points(cloudBuf, cloudCount, null, 0, 2);
 }
 let dirty = true;
@@ -368,7 +450,7 @@ canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.point
 canvas.addEventListener("pointerup", (e) => { pointers.delete(e.pointerId); pinch = 0; });
 canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); pinch = 0; });
 function leavePhoto() { if (!lookingFrom) return; lookingFrom = null; view.fov = 1.0; $("photo").hidden = true;
-  $("photo-label").hidden = true; document.querySelectorAll("#strip button").forEach((x) => x.removeAttribute("aria-current")); }
+  $("photo-label").hidden = true; redraw(); }
 canvas.addEventListener("pointermove", (e) => {
   if (!pointers.has(e.pointerId)) return;
   leavePhoto();
@@ -384,6 +466,7 @@ canvas.addEventListener("pointermove", (e) => {
 canvas.addEventListener("wheel", (e) => { e.preventDefault(); leavePhoto(); view.dist = Math.max(1, Math.min(200, view.dist * Math.exp(e.deltaY * 0.001))); redraw(); }, {passive: false});
 canvas.addEventListener("keydown", (e) => {
   const k = e.key;
+  if (viewMode === "dataset" && k.startsWith("Arrow")) return; // photo navigation, below
   if (k.startsWith("Arrow") || k === "+" || k === "-" || k === "=") leavePhoto();
   if (k === "ArrowLeft") view.yaw += 0.1; else if (k === "ArrowRight") view.yaw -= 0.1;
   else if (k === "ArrowUp") view.pitch += 0.1; else if (k === "ArrowDown") view.pitch -= 0.1;
@@ -431,9 +514,13 @@ async function points() {
   } catch (e) { /* server restarting */ } finally { fetching = false; }
 }
 setInterval(points, 150);
-let mapFetching = false;
+let mapFetching = false, mapRevision = null;
 async function mapData() {
-  if (viewMode !== "map" || mapFetching) return; mapFetching = true;
+  if (viewMode !== "map" || mapFetching) return;
+  // The map and route change only while a scan is recorded; skip unchanged downloads.
+  const revision = S && S.slam ? S.slam.map_revision : undefined;
+  if (revision !== undefined && revision === mapRevision) return;
+  mapFetching = true;
   try {
     const [m, r] = await Promise.all([fetch("/api/map", {cache: "no-store"}), fetch("/api/route", {cache: "no-store"})]
       .map((p) => p.then((x) => x.arrayBuffer())));
@@ -442,6 +529,7 @@ async function mapData() {
     route = new Float32Array(r, 4, rn * 3);
     gl.bindBuffer(gl.ARRAY_BUFFER, routeBuf); gl.bufferData(gl.ARRAY_BUFFER, route, gl.DYNAMIC_DRAW);
     mapCount = mn; routeCount = rn; if (mn) $("hint").hidden = true; redraw();
+    mapRevision = revision;
   } catch (e) { /* server restarting */ } finally { mapFetching = false; }
 }
 setInterval(mapData, 1000);
@@ -492,12 +580,14 @@ function setMarker(pose, camera) {
 }
 function setMode(mode) {
   if (mode === viewMode) return; viewMode = mode;
-  for (const name of ["follow", "top", "cover", "ceiling", "live"])
-    $("t-" + name).disabled = !(mode === "map" || (mode === "dataset" && (name === "top" || name === "ceiling")));
-  $("minimap").hidden = mode !== "map";
   const previewing = mode === "dataset";
-  $("preview-bar").hidden = $("strip").hidden = !previewing;
-  $("guide").hidden = previewing;
+  for (const name of ["follow", "top", "cover", "ceiling", "live"])
+    $("t-" + name).disabled = !(mode === "map" || (previewing && (name === "top" || name === "ceiling")));
+  for (const name of ["follow", "cover", "live", "camera"]) $("t-" + name).hidden = previewing;
+  $("t-cams").hidden = $("t-size").hidden = !previewing;
+  $("minimap").hidden = mode !== "map";
+  $("preview-bar").hidden = $("ds-panel").hidden = !previewing;
+  $("guide").hidden = $("timer").hidden = previewing;
   document.querySelector(".shutter-wrap").hidden = previewing;
   if (!previewing) leavePhoto();
   if (previewing) { setTool("follow", false); $("hint").hidden = true; redraw(); return; }
@@ -530,24 +620,27 @@ function device(id, level, text) { const n = $(id); n.className = level; n.lastE
 function guidance(s) {
   const L = s.lidar, C = s.camera, R = s.record, SL = s.slam, G = s.guide, P = s.process;
   const fresh = L.lidar_age_s !== null && L.lidar_age_s < 0.5;
-  const rec = R.recording;
+  const rec = R.recording, coaching = !!(s.coach && s.coach.active);
   if (!fresh) return ["bad", "LiDAR has no data · check its power and cable"];
   if (SL.enabled && !SL.running) return ["bad", "SLAM stopped · restart the console"];
   if (SL.enabled && SL.odom_publishers > 1) return ["bad", `${SL.odom_publishers} GLIM running · stop the extra one`];
   if (SL.enabled && SL.odom_age_s === null) return ["warn", "SLAM is starting · hold the rig still"];
   if (SL.enabled && SL.odom_age_s > 1) return ["bad", "SLAM lost tracking · hold still, then move slowly"];
-  if (rec && G && G.too_fast) return ["bad", "Turning too fast · photos of this stretch will be dropped · slow down"];
+  // A short fast turn only costs that turn's photos; red is kept for a stretch that stays too fast.
+  if (rec && !coaching && G && G.too_fast_alarm) return ["bad", "Turning too fast · photos of this stretch will be dropped · slow down"];
+  if (rec && !coaching && G && G.too_fast) return ["warn", "Turning fast · slow down a little"];
   if (L.clock === "host_arrival_suspected") return ["warn", "No PTP time sync · the map will smear when moving"];
   if (rec && C.configured && !C.encoding) return ["warn", "The MAX2 is not recording"];
   if (C.configured && C.battery_percent != null && C.battery_percent < 15) return ["warn", `MAX2 battery ${C.battery_percent}%`];
   if (C.configured && C.remaining_video_s != null && C.remaining_video_s < 300) return ["warn", "MAX2 card almost full"];
   if (C.configured && C.error) return ["warn", "The MAX2 is not answering"];
+  if (coaching) return ["", ""];
   if (rec && G && G.back) return ["good", "Back in a scanned area · drift can be corrected"];
   if (rec && G && G.revisit) return ["warn", `Return to an area you scanned · ${G.new_ground_m} m of new ground so far`];
-  if (rec && G && G.motion_level >= 0.8) return ["warn", "Nearly too fast · slow down"];
+  if (rec && G && G.motion_level >= 0.9) return ["warn", "Nearly too fast · slow down"];
   if (rec && G && G.photos < 8) return ["", `Move slowly · a photo is taken every ${Math.round(G.spacing_m * 100)} cm`];
   if (rec) return ["", ""];
-  if (P && !P.calibration) return ["", "No calibration yet · record 30 s turning the fixed rig about all three axes"];
+  if (P && !P.calibration) return ["", "No calibration yet · press Calibrate the rig"];
   if (!C.configured) return ["", "MAX2 not connected · LiDAR only"];
   return ["", "Ready · press the button to start scanning"];
 }
@@ -570,8 +663,9 @@ function render(s) {
       indeterminate: "Clock indeterminate"}[L.clock] || "Clock " + L.clock);
   device("d-cam", !C.configured ? "" : C.error ? "bad" : "ok", !C.configured ? "MAX2 not connected" : C.error ? "MAX2 not answering" :
     `MAX2 ${C.encoding ? "recording · " : ""}${C.battery_percent ?? "?"}% · ${C.remaining_video_s != null ? Math.round(C.remaining_video_s / 60) + " min left" : "?"}`);
-  device("d-slam", !SL.enabled ? "" : SL.running && SL.odom_publishers <= 1 && SL.odom_age_s !== null && SL.odom_age_s < 1 ? "ok" : "bad",
-    !SL.enabled ? "SLAM off" : `SLAM ${SL.odom_hz.toFixed(0)} Hz · ${(SL.map_voxels / 1000).toFixed(0)}k voxels`);
+  const slamStarting = SL.enabled && SL.running && SL.odom_publishers <= 1 && SL.odom_age_s === null;
+  device("d-slam", !SL.enabled ? "" : slamStarting ? "warn" : SL.running && SL.odom_publishers <= 1 && SL.odom_age_s !== null && SL.odom_age_s < 1 ? "ok" : "bad",
+    !SL.enabled ? "SLAM off" : slamStarting ? "SLAM starting" : `SLAM ${SL.odom_hz.toFixed(0)} Hz · ${(SL.map_voxels / 1000).toFixed(0)}k voxels`);
   const cal = P && P.calibration;
   device("d-cal", cal ? (cal.weak_axis ? "warn" : "ok") : "warn", cal ? `Calibration ${cal.name}` + (cal.camera_offset_m ? " · offset measured" : "") : "No calibration");
   const levels = [...$("device-panel").querySelectorAll("li")].map((n) => n.className);
@@ -594,20 +688,26 @@ function render(s) {
   }
 
   // shutter, coverage ring, motion meter
+  const coaching = renderCoach(s);
   $("rec").classList.toggle("active", rec);
-  $("rec").setAttribute("aria-label", rec ? "Stop scanning" : "Start scanning");
-  $("rec-label").textContent = rec ? "Stop scanning" : "Start scanning";
+  const recText = rec ? (coaching ? "Cancel calibration" : "Stop scanning") : "Start scanning";
+  $("rec").setAttribute("aria-label", recText);
+  $("rec-label").textContent = recText;
   $("rec").disabled = !rec && busy;
+  $("calibrate-chip").hidden = rec || busy || coaching || !P || !!(cal && !cal.weak_axis);
   const cov = rec && G && G.coverage != null ? G.coverage : 0;
   $("ring").style.strokeDashoffset = String(238.76 * (1 - cov));
-  $("ring").style.stroke = cov >= .6 ? "var(--ok)" : cov >= .3 ? "var(--warn)" : "var(--bad)";
+  $("ring").style.stroke = cov >= .6 ? "var(--ok)" : "var(--accent)";  // progress, not a fault
   $("rec").title = rec && G && G.coverage != null ? `Coverage ${Math.round(cov * 100)}%: share of surfaces the photos saw across ${G.span_target_deg}° or more` : "";
   const motionLevel = G ? G.motion_level : 0;
-  $("motion").hidden = !(G && motionLevel >= 0.6);
+  $("motion").hidden = !(rec && !coaching && G && motionLevel >= 0.7);
   $("motion-fill").style.width = `${Math.min(100, motionLevel * 100)}%`;
   $("motion-fill").style.background = motionLevel >= 1 ? "var(--bad)" : motionLevel >= .8 ? "var(--warn)" : "var(--ok)";
 
-  if (wasRecording && !rec && R.folder) { reviewCapture = R.folder.split("/").pop(); reviewGuide = G; saveCover(reviewCapture); openSheet("review"); }
+  if (wasRecording && !rec && R.folder) { reviewCapture = R.folder.split("/").pop(); reviewGuide = G; saveCover(reviewCapture);
+    // A finished guided calibration goes straight to its calibration job instead of the review.
+    const K = s.coach;
+    if (!(K && K.outcome === "done" && K.capture === reviewCapture)) openSheet("review"); }
   wasRecording = rec;
   if (sheetMode === "process") renderSheet();
 }
@@ -621,10 +721,86 @@ $("rec").addEventListener("click", () => {
     .then(() => { showError(); if (!stopping) closeSheet(); }, showError).finally(() => { $("rec").disabled = false; status(); });
 });
 
+// ---------- guided calibration ----------
+// The console watches the LiDAR gyro and moves through the steps by itself; it
+// stops the recording and starts the calibration when the rotation is complete.
+const AXIS_NAME = {yaw: "Turn", pitch: "Tilt", roll: "Roll"};
+const COACH_STEP = {
+  still: ["Hold the rig still", "Keep it steady while the sensors settle."],
+  yaw: ["Turn left and right", "Swing about 40° each way, briskly, until the bar fills."],
+  pitch: ["Tilt up and down", "Nod about 40° each way, briskly, until the bar fills."],
+  roll: ["Roll side to side", "Rock about 40° each way around the forward axis."],
+  settle: ["Hold still to finish", "Keep it steady for a moment."],
+  done: ["Saving the recording", "The calibration starts by itself."],
+  timeout: ["That took too long", "Stopping the recording. Try again with brisker turns."]};
+const COACH_MORE = {yaw: "A little more turning", pitch: "A little more tilting", roll: "A little more rolling"};
+const COACH_ARC = {yaw: "M18 84 Q48 94 78 84", pitch: "M84 18 Q94 40 84 62", roll: "M20 30 A34 34 0 0 1 76 30"};
+let coachSeen = null, coachStopSent = null;
+function renderCoach(s) {
+  const K = s.coach, R = s.record, P = s.process, job = P && P.job;
+  // The card stays only until the console reports that the calibration job started;
+  // the current job may later be another one.
+  const jobReady = !!(K && K.handed_off && job && job.capture === K.capture && job.kind === "calibrate");
+  const finishing = !!(K && K.outcome === "done" && !K.error && !K.handed_off);
+  const timedOut = !!(K && K.outcome === "timeout" && R.recording);
+  const show = !!(K && (K.active || finishing || timedOut));
+  document.body.classList.toggle("coaching", show);
+  $("coach").hidden = !show;
+  if (K && K.capture && coachSeen !== K.capture && K.outcome === "done") {
+    if (jobReady) { coachSeen = K.capture; reviewCapture = K.capture; openSheet("process"); }
+    else if (K.error) { coachSeen = K.capture; showError(K.error); }
+  }
+  if (timedOut && coachStopSent !== K.capture) { coachStopSent = K.capture; post("/api/record/stop").catch(showError); }
+  if (!show) return false;
+  const phase = finishing ? "done" : timedOut ? "timeout" : K.phase;
+  const [title, text] = phase === "more" ? [COACH_MORE[K.weak_axis] || "A little more",
+    "One direction is still weak; a few more brisk swings."] : COACH_STEP[phase] || ["", ""];
+  const motion = phase === "more" ? K.weak_axis : AXIS_NAME[phase] ? phase : "";
+  $("coach").dataset.motion = motion;
+  $("coach-arc").setAttribute("d", COACH_ARC[motion] || "");
+  if ($("coach-title").textContent !== title) $("coach-title").textContent = title;
+  $("coach-text").textContent = text;
+  const holding = phase === "still" || phase === "settle";
+  $("coach-hold").hidden = !holding;
+  const held = holding ? Math.min(100, Math.round(100 * K.still_s / K.hold_s)) : 0;
+  $("coach-hold").firstElementChild.style.width = `${held}%`;
+  $("coach-hold").setAttribute("aria-valuenow", String(held));
+  $("coach-bars").replaceChildren(...Object.entries(AXIS_NAME).map(([axis, name]) => {
+    const value = K.axes ? K.axes[axis] : 0;
+    const bar = el("span", {className: "bar"}, el("i", {style: `width:${Math.round(value * 100)}%`}));
+    return el("li", {className: value >= 1 ? "done" : axis === motion ? "now" : ""},
+      el("span", {textContent: value >= 1 ? `${name} ✓` : name}), bar);
+  }));
+  $("coach-cancel").hidden = phase === "done";
+  return true;
+}
+function renderCalibrateIntro(body) {
+  $("sheet-title").textContent = "Calibrate the rig";
+  const C = S.camera, P = S.process, busy = !!(P && P.job && !P.job.finished_ns);
+  const notes = [["", "Hold the rig in front of you, clear of your body."],
+    ["", "Follow the prompts: hold still, turn, tilt, roll, hold still. Each step moves on by itself."],
+    ["", "Recording then stops and the calibration runs (about a minute in all)."]];
+  if (!C.configured || C.error) notes.unshift(["bad", "Connect the MAX2 by USB and switch it on first."]);
+  if (busy) notes.unshift(["warn", "Processing is running; calibrate after it finishes."]);
+  const start = el("button", {type: "button", className: "primary", textContent: "Start calibration"});
+  start.disabled = !C.configured || !!C.error || busy || S.record.recording;
+  start.addEventListener("click", () => { start.disabled = true;
+    post("/api/calibrate/start").then(() => { showError(); closeSheet(); status(); }, (e) => { start.disabled = false; showError(e); }); });
+  const cancel = el("button", {type: "button", className: "secondary", textContent: "Not now"});
+  cancel.addEventListener("click", closeSheet);
+  body.replaceChildren(el("p", {className: "sub", textContent: "Needed after mounting the MAX2 on the LiDAR or moving it. It measures how the camera sits on the rig."}),
+    el("ul", {className: "notes"}, ...notes.map(([c, x]) => el("li", {className: c, textContent: x}))),
+    el("div", {className: "actions"}, start, cancel));
+}
+for (const id of ["calibrate-chip", "calibrate-open"]) $(id).addEventListener("click", () => {
+  $("device-panel").hidden = true; $("devices").setAttribute("aria-expanded", "false"); openSheet("calibrate"); });
+$("coach-cancel").addEventListener("click", () => post("/api/record/stop").then(status, showError));
+
 // ---------- sheet: review, processing, captures ----------
 const STAGE = {lidar: "Read LiDAR", slam: "SLAM (GLIM)", video: "MAX2 video", frames: "Choose photos", assembly: "Assemble",
   views: "Cut views", masks: "LiDAR operator estimate", colors: "Colour points", export: "Export COLMAP",
-  people: "Rig and person masks",
+
+  people: "Rig and person masks", refine: "Refine poses from the photos (COLMAP)",
   fit: "Fit gyroscopes and accelerometers"};
 function openSheet(mode) { sheetMode = mode; $("sheet").hidden = false; $("t-captures").setAttribute("aria-pressed", String(mode === "library" || mode === "deleted"));
   renderSheet().then(() => { const first = $("sheet").querySelector(".primary, .list button, .close"); if (first) first.focus(); }); }
@@ -815,6 +991,9 @@ async function renderReview(body) {
   if (P) out.push(offsetInputs(P));
   body.replaceChildren(...out);
 }
+const ds = {positions: [], pos: -1, view: 0};
+const VIEW_LABEL = {front: "Front", "front-right": "Front right", "front-left": "Front left", "front-up": "Up",
+  back: "Back", "back-right": "Back right", "back-left": "Back left", "back-up": "Back up"};
 async function startPreview(s) {
   try {
     const [buf, cams] = await Promise.all([
@@ -822,23 +1001,89 @@ async function startPreview(s) {
       getJSON(`/api/scans/${encodeURIComponent(s.id)}/cameras`)]);
     const n = new DataView(buf).getUint32(0, true);
     gl.bindBuffer(gl.ARRAY_BUFFER, dsBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(buf, 4, n * 4), gl.STATIC_DRAW); dsCount = n;
-    const v = [];
-    for (const c of cams) { const [x, y, z] = c.center, f = c.forward, u = c.up, tip = [x + f[0] * .25, y + f[1] * .25, z + f[2] * .25];
-      v.push(x, y, z, ...tip, ...tip, tip[0] + u[0] * .08, tip[1] + u[1] * .08, tip[2] + u[2] * .08); }
-    gl.bindBuffer(gl.ARRAY_BUFFER, camBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW); camCount = v.length / 3;
+    // One capture position per panorama; its views share the centre (cameras come in time order).
+    const byKey = new Map();
+    for (const c of cams) { const key = c.position || c.image; if (!byKey.has(key)) byKey.set(key, []); byKey.get(key).push(c); }
+    ds.positions = [...byKey.values()].map((list) => ({cams: list.sort((a, b) => a.camera_id - b.camera_id),
+      center: [0, 1, 2].map((k) => list.reduce((a, c) => a + c.center[k], 0) / list.length)}));
+    ds.pos = -1; ds.view = 0;
+    const flat = ds.positions.flatMap((p) => [...p.center, 0]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, posBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(flat), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, pathBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ds.positions.flatMap((p) => p.center)), gl.STATIC_DRAW);
+    posCount = ds.positions.length; selCount = 0;
     preview = {id: s.id, name: s.name, cameras: cams};
-    const mid = [0, 1, 2].map((k) => cams.reduce((a, c) => a + c.center[k], 0) / Math.max(1, cams.length));
-    target[0] = mid[0]; target[1] = mid[1]; target[2] = mid[2]; view.dist = 6; view.pitch = 0.7;
-    $("preview-text").textContent = `${s.name} · ${cams.length} images · ${n.toLocaleString()} coloured points`;
-    closeSheet(); setMode("dataset");
+    $("preview-text").textContent = `${s.name} · ${ds.positions.length} positions · ${cams.length} photos · ${n.toLocaleString()} points`;
+    closeSheet(); setMode("dataset"); overview();
     const strip = $("strip");
-    strip.replaceChildren(...cams.map((c, i) => { const b = el("button", {type: "button", title: `Look from image ${c.image}`, role: "listitem"},
-      el("img", {src: `/api/scans/${encodeURIComponent(s.id)}/thumb/${c.image}`, alt: `Image ${i + 1}`, loading: "lazy"}));
-      b.addEventListener("click", () => { strip.querySelectorAll("button").forEach((x) => x.removeAttribute("aria-current"));
-        b.setAttribute("aria-current", "true"); lookFrom(c); }); return b; }));
-    redraw();
+    strip.replaceChildren(...ds.positions.map((p, i) => { const first = p.cams[0];
+      const b = el("button", {type: "button", title: `Position ${i + 1}`, role: "option", ariaSelected: "false"},
+        el("img", {src: `/api/scans/${encodeURIComponent(s.id)}/thumb/${first.image}`, alt: `Position ${i + 1}`, loading: "lazy"}),
+        el("span", {textContent: String(i + 1)}));
+      b.addEventListener("click", () => selectPosition(i)); return b; }));
   } catch (e) { showError(e); }
 }
+function frustum(c) { // pyramid of the selected photo, 0.4 m deep
+  const f = c.forward, u = c.up, r = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
+  const depth = 0.4, half = Math.tan(((c.fov_deg || 80) * Math.PI / 180) / 2) * depth, o = c.center;
+  const corner = (sr, su) => [0, 1, 2].map((k) => o[k] + f[k] * depth + r[k] * half * sr + u[k] * half * su);
+  const q = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)];
+  const top = [0, 1, 2].map((k) => (q[0][k] + q[1][k]) / 2 + u[k] * half * 0.3);
+  const v = [];
+  for (let i = 0; i < 4; i++) v.push(...o, ...q[i], ...q[i], ...q[(i + 1) % 4]);
+  v.push(...q[0], ...top, ...top, ...q[1]);
+  gl.bindBuffer(gl.ARRAY_BUFFER, selBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW); selCount = v.length / 3;
+}
+function renderSelection() {
+  const strip = $("strip"), p = ds.positions[ds.pos];
+  strip.querySelectorAll("button").forEach((b, i) => { b.setAttribute("aria-selected", String(i === ds.pos));
+    if (i === ds.pos) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); });
+  if (ds.pos >= 0) strip.children[ds.pos].scrollIntoView({block: "nearest", inline: "center"});
+  $("ds-prev").disabled = ds.pos <= 0; $("ds-next").disabled = ds.pos >= ds.positions.length - 1;
+  $("ds-overview").disabled = ds.pos < 0;
+  $("ds-pos").textContent = p ? `Position ${ds.pos + 1} of ${ds.positions.length}` : `Overview · ${ds.positions.length} positions`;
+  $("ds-hint").textContent = p ? "Drag to look around · ← → position · ↑ ↓ direction · Esc overview"
+    : "Pick a position below to look from where its photos were taken";
+  $("ds-dirs").replaceChildren(...(p ? p.cams.map((c, j) => { const b = el("button", {type: "button",
+      textContent: VIEW_LABEL[c.view] || c.view || `View ${c.camera_id}`, ariaPressed: String(j === ds.view)});
+    b.addEventListener("click", () => selectView(j)); return b; }) : []));
+}
+function selectPosition(i, view = ds.view) {
+  if (i < 0 || i >= ds.positions.length) return;
+  ds.pos = i; ds.view = Math.min(view, ds.positions[i].cams.length - 1);
+  selectView(ds.view);
+}
+function selectView(j) {
+  const p = ds.positions[ds.pos]; if (!p) return;
+  ds.view = (j + p.cams.length) % p.cams.length;
+  const c = p.cams[ds.view]; frustum(c); lookFrom(c); renderSelection();
+}
+function overview() { // the whole scan from above and to the side
+  leavePhoto(); ds.pos = -1; selCount = 0;
+  const centers = ds.positions.map((p) => p.center);
+  const mid = [0, 1, 2].map((k) => centers.reduce((a, c) => a + c[k], 0) / Math.max(1, centers.length));
+  const reach = Math.max(2, ...centers.map((c) => Math.hypot(c[0] - mid[0], c[1] - mid[1])));
+  target[0] = mid[0]; target[1] = mid[1]; target[2] = mid[2]; view.fov = 1.0;
+  view.dist = Math.min(40, 3 + reach * 2.2); view.pitch = 0.75; view.yaw = -2.4;
+  renderSelection(); redraw();
+}
+$("ds-prev").addEventListener("click", () => selectPosition(ds.pos - 1));
+$("ds-next").addEventListener("click", () => selectPosition(ds.pos + 1));
+$("ds-overview").addEventListener("click", overview);
+$("t-cams").addEventListener("click", () => setTool("cams", !tools.cams));
+$("t-size").addEventListener("click", () => { pointSize = (pointSize + 1) % POINT_SIZES.length;
+  $("t-size-label").textContent = `Points ${POINT_SIZES[pointSize][0]}`; redraw(); });
+document.addEventListener("keydown", (e) => { // photo navigation in the preview
+  if (viewMode !== "dataset" || !$("sheet").hidden || e.altKey || e.ctrlKey || e.metaKey) return;
+  const t = e.target; if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+  const k = e.key;
+  if (k === "ArrowRight") selectPosition(ds.pos < 0 ? 0 : ds.pos + 1);
+  else if (k === "ArrowLeft") selectPosition(ds.pos < 0 ? 0 : ds.pos - 1);
+  else if (k === "ArrowDown" && ds.pos >= 0) selectView(ds.view + 1);
+  else if (k === "ArrowUp" && ds.pos >= 0) selectView(ds.view - 1);
+  else if (k === "Escape" && ds.pos >= 0) overview();
+  else return;
+  e.preventDefault(); e.stopPropagation();
+}, true);
 function lookFrom(c) { // put the eye at the camera, looking where it looked, the photo laid over
   const f = c.forward, d = 1.0;
   lookingFrom = c; view.fov = (c.fov_deg || 57.3) * Math.PI / 180;
@@ -858,6 +1103,7 @@ async function renderSheet() {
   if (mode === "library") return renderLibrary(body);
   if (mode === "deleted") return renderDeleted(body);
   if (mode === "review") return renderReview(body);
+  if (mode === "calibrate") return renderCalibrateIntro(body);
   const job = P && P.job;
   if (mode === "process" && job) {
     const running = !job.finished_ns, at = job.stages.indexOf(job.stage);
@@ -874,12 +1120,18 @@ async function renderSheet() {
     const out = [el("p", {className: "sub", textContent: `${job.capture} · ${secs} s${waiting}`}), bar, steps];
     const r = job.result;
     if (job.error) out.push(el("ul", {className: "notes"}, el("li", {className: "bad", textContent: job.error})));
-    else if (r && job.kind === "calibrate") out.push(el("div", {className: "facts"}, fact(String(r.correlation), "gyro correlation"),
+    else if (r && job.kind === "calibrate") {
+      const weak = [r.correlation < 0.99 ? "the gyros agree less than usual" : null, r.weak_axis ? "one axis was barely turned" : null,
+        r.camera_offset_m ? null : "the camera offset was not measured"].filter(Boolean);
+      out.push(el("div", {className: "facts"}, fact(String(r.correlation), "gyro correlation"),
         fact(`${(r.residual_ratio * 100).toFixed(1)}%`, "residual"), fact(r.weak_axis ? "weak" : "good", "all three axes"),
         fact(r.camera_offset_m ? "measured" : "not measured", "camera offset")),
-      el("ul", {className: "notes"}, el("li", {className: r.camera_offset_m ? "good" : "warn", textContent: r.camera_offset_m
+      el("ul", {className: "notes"}, el("li", {className: weak.length ? "warn" : "good", textContent: weak.length
+          ? `Usable, but ${weak.join(" and ")}. Calibrating again usually fixes it.` : "Good calibration: all three axes turned and the camera offset was measured."}),
+        el("li", {className: r.camera_offset_m ? "good" : "warn", textContent: r.camera_offset_m
         ? `MAX2 lens at ${r.camera_offset_m.map((v) => (v * 100).toFixed(1)).join(", ")} cm from the LiDAR (X, Y, Z)`
         : `Camera offset not measured: ${r.offset_note || "rotate more"}. Enter it before making a dataset.`})));
+    }
     else if (r) out.push(el("div", {className: "facts"}, fact(String(r.images), "images"), fact(String(r.keyframes ?? "?"), "photos"),
         fact(r.points ? `${Math.round(r.points / 1000)}k` : "?", "coloured points"), fact(r.masks ? String(r.masks) : "none", "masks")),
       el("ul", {className: "notes"}, r.too_fast ? el("li", {className: "warn", textContent: `${r.too_fast} video frames were turning too fast and were skipped`}) : null,
@@ -890,6 +1142,9 @@ async function renderSheet() {
     const actions = el("div", {className: "actions"});
     if (!running && r && r.dataset && navigator.clipboard) { const copy = el("button", {className: "primary", type: "button", textContent: "Copy dataset path"});
       copy.addEventListener("click", () => navigator.clipboard.writeText(r.dataset).then(() => { copy.textContent = "Copied"; }, showError)); actions.append(copy); }
+    const retry = !running && job.kind === "calibrate" && (job.error || (r && (r.correlation < 0.99 || r.weak_axis || !r.camera_offset_m)));
+    if (retry) { const again = el("button", {className: "primary", type: "button", textContent: "Calibrate again"});
+      again.addEventListener("click", () => openSheet("calibrate")); actions.append(again); }
     const back = el("button", {className: "secondary", type: "button", textContent: running ? "Hide · keeps running" : "Done"});
     back.addEventListener("click", closeSheet); actions.append(back);
     out.push(actions); body.replaceChildren(...out); return;

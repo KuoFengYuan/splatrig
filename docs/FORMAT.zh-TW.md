@@ -205,4 +205,11 @@ COLMAP 點的觀測軌跡及影像 POINTS2D 都是空陣列，是有效初始化
 
 `process-capture` 會以全景照片為 `points.ply` 與 `points3D` 上色，並寫出遮掉設備與人的 `masks/<影像檔名>`（8 位元灰階、與影像同尺寸，0 為忽略、
 255 為可用）；估計方式見[硬體整合](HARDWARE.zh-TW.md#資料集品質步驟)。
-各相機深度、特徵軌跡、量測的畫質指標及訓練器執行屬於後續里程碑。深度監督需要先將 LiDAR 距離轉為相機 Z 深度，並處理可見性遮罩。
+加上 `--depth`（或事後執行 `splatrig add-depth <dataset> --output <新資料夾>`）時，
+`depths/<影像檔名>` 會存放供深度監督訓練使用的 LiDAR 深度：16 位元灰階 PNG、與影像同尺寸、
+相機 Z 深度以公釐為單位，0 代表沒有資料。做法是把體素地圖以體素大小的圓盤畫進 z-buffer，
+近的優先。有 COLMAP 時，`process-capture`（或 `splatrig refine-poses <dataset> --output <新資料夾>`）
+會以照片求得的位姿取代 LiDAR 相機位姿，並放回同一個世界座標。此時 `sparse/0` 的初始點為
+COLMAP 點加上 LiDAR 地圖；`image-poses.jsonl` 記錄 `pose_source: colmap_rig_sfm_aligned_to_lidar`，
+COLMAP 無法註冊的視角則同時從兩者中移除。世界座標、單位與座標軸不變。
+特徵軌跡、量測的畫質指標及訓練器執行屬於後續里程碑。

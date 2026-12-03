@@ -211,6 +211,13 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(((x, y, z), colour), ((1.0, 2.0, 3.0), 255 * 65536))
         cameras = json.loads(self.call("/api/scans/capture-a/cameras")[1])
         self.assertEqual((cameras[0]["center"], cameras[0]["forward"]), ([1.0, 2.0, 0.5], [0.0, 0.0, 1.0]))
+        # Without a panorama the image is its own position; the view name needs process.json.
+        self.assertEqual((cameras[0]["position"], cameras[0]["view"]), ("images/00000001.png", None))
+        from splatrig.preview import cameras as list_cameras
+        dataset = self.root / "capture-a" / "dataset"
+        (dataset.parent / "process.json").write_text(json.dumps(
+            {"steps": {"views": {"views": [{"name": "front"}, {"name": "back"}]}}}))
+        self.assertEqual(list_cameras(dataset)[0]["view"], "front")
         self.assertEqual(self.call("/api/scans/capture-a/thumb/../../x")[0], 404)
         if HAVE_FFMPEG:
             code, thumb = self.call("/api/scans/capture-a/thumb/00000001.png")

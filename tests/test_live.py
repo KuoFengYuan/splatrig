@@ -15,8 +15,10 @@ import urllib.error
 import urllib.request
 
 from splatrig.gopro import find_camera, split_jpegs
+from splatrig.calcoach import CalibrationCoach
 from splatrig.live import Camera, LidarState, Recorder, make_handler
 from splatrig.liveslam import SlamState
+from splatrig.processing import Processor
 from test_livox import driver_frames
 
 FAKE_BAG = [sys.executable, "-c",
@@ -146,6 +148,29 @@ class ServerTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_live_map_grows_only_while_recording(self):
+        slam = SlamState(collecting=False)
+        server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                     make_handler(self.lidar, self.camera, self.recorder, slam))
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base, self.base = self.base, f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            self.assertFalse(json.loads(self.request("/api/status")[1])["slam"]["map_collecting"])
+            self.assertEqual(self.request("/api/record/start", "POST")[0], 200)
+            self.assertTrue(slam.collecting)
+            folder = self.recorder.folder
+            deadline = time.monotonic() + 10
+            while (b"recording" not in (folder / "lidar-record.log").read_bytes() and
+                   time.monotonic() < deadline):
+                time.sleep(0.05)
+            self.assertEqual(self.request("/api/record/stop", "POST")[0], 200)
+            self.assertFalse(slam.collecting)
+        finally:
+            self.base = base
+            server.shutdown()
+            server.server_close()
+
     def test_client_disconnect_is_quiet(self):
         base = make_handler(self.lidar, self.camera, self.recorder)
 
@@ -195,6 +220,77 @@ class ServerTests(unittest.TestCase):
         self.assertIn(str(folders[0] / "lidar"), recorded)
         self.assertIn("/livox/imu", recorded)
         self.assertEqual(self.request("/api/record/stop", "POST")[0], 409)
+
+
+class GuidedCalibrationTests(ServerTests):
+    """The coach stops the recording and starts the calibration job by itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.server.shutdown()
+        self.server.server_close()
+        self.root = Path(self.temporary.name) / "runs"
+        self.calibrated = []
+
+        def calibrate(capture, output, *, gopro_host=None, progress=None):
+            self.calibrated.append(capture.name)
+            output.mkdir(parents=True)
+            report = {"magnitude_correlation": 0.999, "residual_ratio": 0.02,
+                      "offset_vs_command_ack_ms": 95.0, "weak_axis": False,
+                      "camera_offset_m": [-0.07, 0.02, 0.07], "lever_arm": {}}
+            (output / "calibration.json").write_text(json.dumps(report))
+            return report
+        self.processor = Processor(self.captures, self.root, calibrate=calibrate)
+        self.coach = CalibrationCoach()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
+            self.lidar, self.camera, self.recorder, processor=self.processor, coach=self.coach))
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def record(self):
+        self.assertEqual(self.request("/api/record/start", "POST")[0], 200)
+        log = self.recorder.folder / "lidar-record.log"
+        deadline = time.monotonic() + 10
+        while b"recording" not in log.read_bytes() and time.monotonic() < deadline:
+            time.sleep(0.05)  # a bag stopped before it started prints a traceback
+        return self.recorder.folder.name
+
+    def test_guided_calibration_needs_the_camera(self):
+        code, body = self.request("/api/calibrate/start", "POST")
+        self.assertEqual(code, 409)
+        self.assertIn("MAX2", json.loads(body)["error"])
+        self.assertFalse(self.captures.exists())
+
+    def test_done_stops_recording_and_calibrates(self):
+        name = self.record()
+        self.coach.start(name, now=0.0)
+        self.coach.still_s = self.coach.settle_s = 0.0
+        self.coach.sweep_deg, self.coach.min_spread = 1.0, 0.0
+        for t, w in enumerate([(0, 0, 0), (0, 0, 3), (0, 3, 0), (3, 0, 0), (0, 0, 0), (0, 0, 0)]):
+            self.coach.add_gyro(w, now=0.01 * (t + 1))
+        self.assertEqual(self.coach.status(now=1)["outcome"], "done")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not (
+                self.processor.job and self.processor.job["finished_ns"]):
+            time.sleep(0.05)
+        self.assertIsNone(self.recorder.process)
+        self.assertEqual(self.calibrated, [name])
+        self.assertIsNone(self.processor.job["error"])
+        status = json.loads(self.request("/api/status")[1])
+        self.assertEqual(status["coach"]["outcome"], "done")
+        self.assertTrue(status["coach"]["handed_off"])  # the page hides the card on this
+        self.assertEqual(status["process"]["calibration"]["name"], f"calibration-{name}")
+        time.sleep(1.1)  # capture folders are named by the second
+        self.record()  # an ordinary scan afterwards clears the finished coach
+        status = json.loads(self.request("/api/status")[1])
+        self.assertEqual((status["coach"]["phase"], status["coach"]["outcome"]), (None, None))
+
+    def test_manual_stop_cancels_the_coach(self):
+        self.coach.start(self.record())
+        self.assertEqual(self.request("/api/record/stop", "POST")[0], 200)
+        self.assertEqual(self.coach.status()["outcome"], "cancelled")
+        self.assertIsNone(self.processor.job)
 
 
 if __name__ == "__main__":

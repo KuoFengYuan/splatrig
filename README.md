@@ -17,8 +17,10 @@ the live SLAM map while you scan.
 
 - Live console: GLIM map, route, camera pose, coverage and speed warnings
 - One-command start and a machine check (`doctor`)
-- Camera-to-LiDAR calibration from a 30 s rotation (rotation, time offset, position)
-- Dataset export: keyframe selection, cube views, coloured points, operator masks
+- Guided camera-to-LiDAR calibration: the console tells you how to turn the rig,
+  then stops and calibrates by itself (rotation, time offset, position)
+- Dataset export: keyframe selection, lens views, coloured points, operator masks,
+  and camera poses refined from the photos with COLMAP
 
 ## Requirements
 
@@ -86,6 +88,22 @@ Run `conda deactivate` before building.
    echo 'export SPLATRIG_TORCH_PYTHON=/path/to/python' >> ~/.config/splatrig/env
    ```
 
+   For sharper outlines, also install SAM 2.1 into that Python from GitHub (the PyPI
+   package named `sam2` is not Meta's):
+
+   ```sh
+   SAM2_BUILD_CUDA=0 /path/to/python -m pip install --no-deps \
+     "git+https://github.com/facebookresearch/sam2.git"
+   /path/to/python -m pip install hydra-core iopath
+   ```
+
+7. Recommended, for sharp 3DGS: [COLMAP](https://colmap.github.io/) 4 with CUDA.
+   Without it, datasets keep the LiDAR poses (`doctor` says so):
+
+   ```sh
+   echo 'export SPLATRIG_COLMAP=/path/to/colmap' >> ~/.config/splatrig/env
+   ```
+
 ## Usage
 
 ### 1. Prepare the rig
@@ -109,15 +127,16 @@ http://127.0.0.1:8090/. Hold the rig still until the map appears and **Devices**
 
 ### 3. Calibrate (first time and after changing the mount)
 
-1. Press the round button.
-2. Hold still for 3 s.
-3. Turn the rig about all three axes for about 30 s: left and right, up and down,
-   and a roll. Keep each turn larger than 45°, but not jerky.
-4. Hold still for 3 s, then press the button again.
-5. In the panel that opens, press **Use as calibration**.
+1. Press **Calibrate the rig** (under the message, or in **Devices**), then
+   **Start calibration**.
+2. Follow the card: hold still, turn left and right, tilt up and down, roll side
+   to side, hold still. Each step moves on when the gyro has seen enough; swing about
+   40° each way, briskly.
+3. The console stops the recording and calibrates by itself (about a minute).
 
-The result should show a gyro correlation of at least 0.95, "good" for all three
-axes, and a measured camera offset.
+"Good calibration" means a gyro correlation of at least 0.99, all three axes turned
+and a measured camera offset; otherwise press **Calibrate again**. An earlier
+recording can still be used with **Use as calibration** in its panel.
 
 ### 4. Scan
 
@@ -167,7 +186,11 @@ Use any trainer that reads COLMAP folders. For example, with the original
 python train.py -s ~/splatrig-runs/<capture>/dataset
 ```
 
-With LichtFeld Studio, use the masks so the rig and people are not trained:
+With LichtFeld Studio, use the masks so the rig and people are not trained. Builds
+from `0350159a0` (2026-11-30) do not converge on PNG datasets such as these
+(MrNeRF/LichtFeld-Studio#4345). Use an earlier build, or the three-line fix, and
+check a short `--eval` run first (see
+[hardware integration](docs/HARDWARE.md#dataset-quality-steps)).
 
 ```sh
 LichtFeld-Studio -d ~/splatrig-runs/<capture>/dataset --mask-mode ignore

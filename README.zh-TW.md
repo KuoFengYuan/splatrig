@@ -16,8 +16,8 @@ splatting 用的 COLMAP 資料集。掃描時可在瀏覽器介面看到即時�
 
 - 即時介面：GLIM 地圖、路線、相機位姿、覆蓋率與速度警告
 - 一行指令啟動，並可檢查環境（`doctor`）
-- 用 30 秒的旋轉錄影校正相機與 LiDAR（旋轉、時間差、位置）
-- 輸出資料集：選取關鍵幀、切成立方體視角、點雲上色、操作者遮罩
+- 引導式相機與 LiDAR 校正：介面告訴你怎麼轉動設備，完成後自動停止並校正（旋轉、時間差、位置）
+- 輸出資料集：選取關鍵幀、切成鏡頭視角、點雲上色、操作者遮罩，並以 COLMAP 依照片微調相機位姿
 
 ## 需求
 
@@ -84,6 +84,22 @@ splatting 用的 COLMAP 資料集。掃描時可在瀏覽器介面看到即時�
    echo 'export SPLATRIG_TORCH_PYTHON=/path/to/python' >> ~/.config/splatrig/env
    ```
 
+   想要更精確的輪廓，可在同一個 Python 從 GitHub 安裝 SAM 2.1（PyPI 上名為 `sam2` 的套件不是
+   Meta 發布的）：
+
+   ```sh
+   SAM2_BUILD_CUDA=0 /path/to/python -m pip install --no-deps \
+     "git+https://github.com/facebookresearch/sam2.git"
+   /path/to/python -m pip install hydra-core iopath
+   ```
+
+7. 建議安裝，3DGS 才會清晰：[COLMAP](https://colmap.github.io/) 4（含 CUDA）。沒有時，資料集會沿用
+   LiDAR 位姿（`doctor` 會提示）：
+
+   ```sh
+   echo 'export SPLATRIG_COLMAP=/path/to/colmap' >> ~/.config/splatrig/env
+   ```
+
 ## 使用
 
 ### 1. 準備設備
@@ -105,13 +121,13 @@ tools/splatrig-ros start    # 啟動 driver、GLIM 與介面
 
 ### 3. 校正（第一次使用，以及每次改變固定方式後）
 
-1. 按圓形按鈕。
-2. 靜止 3 秒。
-3. 繞三個軸轉動設備約 30 秒：左右轉、上下點頭、左右歪。每次轉動超過 45°，但不要甩。
-4. 靜止 3 秒，再按一次按鈕。
-5. 在跳出的面板按 **Use as calibration**。
+1. 按 **Calibrate the rig**（在訊息下方，或在 **Devices** 裡），再按 **Start calibration**。
+2. 照卡片指示：靜止、左右轉、上下傾、左右滾、靜止。每一步在陀螺儀量到足夠轉動後會自動往下；
+   每個方向擺動約 40°，動作要俐落。
+3. 介面會自動停止錄製並完成校正（約一分鐘）。
 
-結果應該是：陀螺儀相關係數 0.95 以上、三個軸都是「good」，而且相機位移顯示已量測。
+「Good calibration」代表陀螺儀相關係數至少 0.99、三個軸都有轉到、相機位移已量測；否則請按
+**Calibrate again**。之前的錄影仍可在它的面板按 **Use as calibration** 使用。
 
 ### 4. 掃描
 
@@ -158,7 +174,10 @@ tools/splatrig-ros start    # 啟動 driver、GLIM 與介面
 python train.py -s ~/splatrig-runs/<錄影名稱>/dataset
 ```
 
-使用 LichtFeld Studio 時請套用遮罩，設備與人才不會被訓練進去：
+使用 LichtFeld Studio 時請套用遮罩，設備與人才不會被訓練進去。`0350159a0`（2026-11-30）
+之後的版本，在這類 PNG 資料集上無法收斂（MrNeRF/LichtFeld-Studio#4345）。請用更早的版本
+或套用三行修正，並先用 `--eval` 跑一小段確認（見
+[硬體整合](docs/HARDWARE.zh-TW.md#資料集品質步驟)）。
 
 ```sh
 LichtFeld-Studio -d ~/splatrig-runs/<錄影名稱>/dataset --mask-mode ignore

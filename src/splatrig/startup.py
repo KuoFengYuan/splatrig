@@ -199,6 +199,7 @@ def checks(port=8090, gopro="auto", slam=True, environ=None, procs=None,
         out.append(Check("ffmpeg", "warn", "not found; no MAX2 preview or video processing",
                          "sudo apt install ffmpeg"))
     out.append(person_check(environ))
+    out.append(colmap_check(environ))
     out.append(Check("Console port", "ok", f"{port} free") if port_free(port) else
                Check("Console port", "fail", f"{port} is in use; a console may already be running",
                      f"open http://127.0.0.1:{port}/ or stop that console (Ctrl+C), or use --port"))
@@ -212,8 +213,9 @@ def person_check(environ=None, run=None) -> Check:
            "~/.config/splatrig/env")
     if not python:
         return Check("Person masks", "warn", "off; people stay in the dataset images", fix)
-    run = run or (lambda: subprocess.run([python, "-c", "import torch, torchvision; print("
-                                          "torch.cuda.is_available())"], capture_output=True,
+    probe = ("import importlib.util, torch, torchvision; print(torch.cuda.is_available(), "
+             "importlib.util.find_spec('sam2') is not None)")
+    run = run or (lambda: subprocess.run([python, "-c", probe], capture_output=True,
                                          text=True, timeout=60))
     try:
         result = run()
@@ -221,9 +223,24 @@ def person_check(environ=None, run=None) -> Check:
         return Check("Person masks", "warn", f"{python} cannot run: {error}", fix)
     if result.returncode:
         return Check("Person masks", "warn", f"{python} lacks torch or torchvision", fix)
-    gpu = result.stdout.strip() == "True"
-    return Check("Person masks", "ok" if gpu else "warn",
-                 "torch with CUDA" if gpu else "torch without CUDA; masks will be slow")
+    answers = result.stdout.split()
+    gpu = bool(answers) and answers[0] == "True"
+    sam = len(answers) > 1 and answers[1] == "True"
+    detail = ("torch with CUDA" if gpu else "torch without CUDA; masks will be slow") + \
+        (", SAM 2.1" if sam else "; without SAM 2.1 outlines are rougher")
+    return Check("Person masks", "ok" if gpu else "warn", detail)
+
+
+def colmap_check(environ=None, which=shutil.which) -> Check:
+    """Whether datasets get photo-refined poses: COLMAP from SPLATRIG_COLMAP or PATH."""
+    environ = os.environ if environ is None else environ
+    program = environ.get("SPLATRIG_COLMAP") or which("colmap")
+    fix = "put 'export SPLATRIG_COLMAP=<colmap program>' in ~/.config/splatrig/env"
+    if not program:
+        return Check("Pose refinement", "warn", "off; datasets keep the LiDAR poses", fix)
+    if not os.access(program, os.X_OK):
+        return Check("Pose refinement", "warn", f"{program} is not executable", fix)
+    return Check("Pose refinement", "ok", f"COLMAP at {program}")
 
 
 def format_checks(results) -> str:

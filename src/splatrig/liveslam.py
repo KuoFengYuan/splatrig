@@ -10,6 +10,12 @@ rig, its cable) are left out of the map but stay in the newest-scan view. The li
 map is a preview: earlier voxels are not moved by later loop closures, so final
 data comes from the offline run of the recorded bag.
 
+The console grows the map and route only while a scan is being recorded. Between
+scans it shows the newest scan and the pose, and the last scan's map and route
+stay as they were when it stopped; grown while idle, they cost a core and took in
+the drift of a rig carried around. `revision` changes with every change to the map
+or route, so a page polls the status and downloads them only when they changed.
+
 A console that dies without its cleanup (a second Ctrl+C, a closed terminal, a
 crash) leaves glim_rosnode running in its own session, and a second GLIM then
 publishes into the same topics. Each live folder therefore records its owner,
@@ -57,6 +63,17 @@ def cloud_points(message):
                one.unpack_from(data, start + intensity[0])[0] if intensity else 0.0)
 
 
+def cloud_bytes(message) -> bytes:
+    """MAP_POINT records of a PointCloud2; GLIM's own layout is copied as it is."""
+    offsets = {field.name: (field.offset, field.datatype) for field in message.fields}
+    if message.point_step == MAP_POINT.size and \
+            [offsets.get(k) for k in ("x", "y", "z", "intensity")] == [(0, 7), (4, 7), (8, 7),
+                                                                     (12, 7)]:
+        data = bytes(message.data)
+        return data[:MAP_POINT.size * (len(data) // MAP_POINT.size)]
+    return b"".join(MAP_POINT.pack(*point) for point in cloud_points(message))
+
+
 def voxel_key(x: float, y: float, z: float, size: float) -> int:
     """One integer per voxel (21 bits per axis, about ±52 km at 5 cm)."""
     bias = 1 << 20
@@ -68,8 +85,12 @@ class SlamState:
     """Trajectory and confirmed-voxel map from GLIM's live topics."""
 
     def __init__(self, voxel=0.05, max_voxels=3_000_000, camera: Pose | None = None,
-                 near_m=0.6, confirm_s=0.5, pending_s=10.0, max_pending=1_000_000):
+                 near_m=0.6, confirm_s=0.5, pending_s=10.0, max_pending=1_000_000,
+                 collecting=True):
         self.lock = threading.Lock()
+        self.collecting = collecting  # whether scans and odometry grow the map and route
+        # Unique per start, so a page left open across a console restart refetches.
+        self.revision = time.time_ns() // 1_000_000
         self.voxel = voxel
         self.max_voxels = max_voxels
         self.camera = camera  # T_rig_sphere (rig = GLIM's IMU frame), if calibrated
@@ -97,26 +118,43 @@ class SlamState:
             self.route_last = self.pose = None
             self.odom_times.clear()
             self.latest, self.scans, self.dropped = b"", 0, 0
+            self.revision += 1
+
+    def collect(self, on: bool):
+        """Start (a scan is recorded) or stop growing the map and route."""
+        with self.lock:
+            self.collecting = bool(on)
 
     def add_odometry(self, position, quaternion_wxyz, received=None):
         with self.lock:
             self.pose = Pose(position, quaternion_wxyz)
             self.odom_times.append(time.time() if received is None else received)
-            if self.route_last is None or math.dist(self.route_last, position) >= 0.02:
+            if self.collecting and (self.route_last is None or
+                                    math.dist(self.route_last, position) >= 0.02):
                 self.route += struct.pack("<fff", *position)
                 self.route_last = tuple(position)
+                self.revision += 1
 
     def add_scan(self, points, received=None):
-        """Add one map-frame scan; the newest pose is taken as the sensor position."""
+        """Add one map-frame scan of (x, y, z, intensity) points."""
+        points = list(points)
+        self.add_scan_bytes(struct.pack(f"<{4 * len(points)}f",
+                                        *(v for p in points for v in p)), received)
+
+    def add_scan_bytes(self, scan: bytes, received=None):
+        """Add one map-frame scan of MAP_POINT records; the newest pose is taken as the
+        sensor position. Between scans only the newest-scan view is updated."""
         now = time.time() if received is None else received
-        new, scan = bytearray(), bytearray()
+        new = bytearray()
         with self.lock:
+            self.latest = scan
+            self.scans += 1
+            if not self.collecting:
+                return
             origin = self.pose.translation if self.pose else None
             near = self.near_m ** 2
             voxels, pending, size = self.voxels, self.pending, self.voxel
-            for x, y, z, i in points:
-                record = MAP_POINT.pack(x, y, z, i)
-                scan += record
+            for x, y, z, i in MAP_POINT.iter_unpack(scan):
                 if origin is not None and ((x - origin[0]) ** 2 + (y - origin[1]) ** 2 +
                                            (z - origin[2]) ** 2) < near:
                     continue
@@ -134,16 +172,16 @@ class SlamState:
                     self.dropped += 1
                     continue
                 voxels.add(key)
-                new += record
+                new += MAP_POINT.pack(x, y, z, i)
             # Insertion order is first-return order: expire unconfirmed voxels from the front.
             while pending:
                 key = next(iter(pending))
                 if now - pending[key] <= self.pending_s and len(pending) <= self.max_pending:
                     break
                 del pending[key]
-            self.map += new
-            self.latest = bytes(scan)
-            self.scans += 1
+            if new:
+                self.map += new
+                self.revision += 1
 
     def map_payload(self, max_points=400_000) -> bytes:
         with self.lock:
@@ -187,12 +225,13 @@ class SlamState:
         with self.lock:
             times = list(self.odom_times)
             voxels, dropped, scans = len(self.voxels), self.dropped, self.scans
+            revision, collecting = self.revision, self.collecting
             pending = len(self.pending)
         recent = [t for t in times if now - t <= 2]
         rate = (len(recent) - 1) / (recent[-1] - recent[0]) if len(recent) > 1 and \
             recent[-1] > recent[0] else 0.0
         return {"odom_hz": round(rate, 2), "map_voxels": voxels, "map_dropped": dropped,
-                "map_pending": pending,
+                "map_pending": pending, "map_revision": revision, "map_collecting": collecting,
                 "scans": scans, "odom_publishers": self.publishers, **self.pose_status(now)}
 
 
