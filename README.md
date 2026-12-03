@@ -186,9 +186,10 @@ Use any trainer that reads COLMAP folders. For example, with the original
 python train.py -s ~/splatrig-runs/<capture>/dataset
 ```
 
-With LichtFeld Studio, use the masks so the rig and people are not trained. Check a
-short `--eval` run first: build `aa9391f80` (2026-12-01) did not converge on these
-datasets where `fa05c8022` did (see
+With LichtFeld Studio, use the masks so the rig and people are not trained. Builds
+from `0350159a0` (2026-11-30) do not converge on PNG datasets such as these
+(MrNeRF/LichtFeld-Studio#4345). Use an earlier build, or the three-line fix, and
+check a short `--eval` run first (see
 [hardware integration](docs/HARDWARE.md#dataset-quality-steps)).
 
 ```sh

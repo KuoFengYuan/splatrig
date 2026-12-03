@@ -357,7 +357,11 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
 - Every scan starts a new SLAM session. Pressing the record button clears the live
   map, route and pose and restarts GLIM, so drift from earlier scans or from time
   between scans does not carry over. GLIM needs a few seconds to start, which is
-  why scans begin by holding still. The map stays visible after Stop for review.
+  why scans begin by holding still.
+- The map and route grow only while a scan is recorded. After Stop they stay as
+  recorded, for review; between scans only the newest scan and the pose update.
+  Before 2026-12-03 the idle console kept adding to them: the console process used
+  about 39% of a core and took in the drift of a rig carried around.
   Datasets were never affected: each is rebuilt by its own offline GLIM run.
   Checked by replaying a recorded bag into a console and recording twice: the map
   emptied at each start and was tracked again within 6 s, with one GLIM throughout.
@@ -365,7 +369,8 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
   datasets: library, search, detail, preview, a photo laid over its points (walls,
   monitors and the desk line up), and leaving the preview, with no page errors.
 - The pose is polled every 0.1 s and GLIM's newest scan ("Live scan", cyan) every
-  0.2 s. The map and route refresh every second, the coverage cells every 2 s.
+  0.2 s. The map and route are fetched at most once a second, and only when they
+  changed; the coverage cells every 2 s.
 - Checked by replaying the 35 s capture of 2026-11-16 into a console in an isolated
   ROS domain, driving Chrome with Playwright at 1280×800 and 390×844:
   - record, coverage and top view, stop, review sheet, captures list;
@@ -529,6 +534,15 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
         intersection over union with the place is used, and only above 0.4. The
         highest-scoring outline sometimes took in a partition.
       - Parts narrower than 40 px are removed, which clears specks on desks.
+      - Near the operator's usual place, person detections from 0.3 are outlined
+        too (`--weak-score`; `weak_operator_detections` in the report). Mask R-CNN
+        scored the operator's shoulder seen from behind at 0.36–0.45. Elsewhere 0.5
+        still applies, so a jacket on a chair is not taken for a person more often.
+      - A dark shape beside the operator's shoulder in back-left renders of the
+        30-panorama scan of 2026-12-02 was a jacket hung on a chair behind them,
+        not something they carried. Outlining people with a widened box took it in
+        too, so that was not adopted. The smear around it is ground behind the
+        operator that no photo saw.
       - On the same scan the operator's back and shoulder were outlined whole in the
         back views, where Mask R-CNN found part of them or nothing. 50 operator
         prompts were used and 19 rejected; 184 images took 48 s.
@@ -610,16 +624,35 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     without. That is no gain on held-out views at trained positions, so depth maps
     stay off by default. Their effect on viewpoints away from the path is not
     measured.
-- **Trainer check (2026-12-02).** LichtFeld Studio at commit `aa9391f80`
-  (2026-12-01) did not converge on this dataset.
+- **Trainer check (2026-12-02 and 12-03).** LichtFeld Studio from commit
+  `0350159a0` (2026-11-30) does not converge on these datasets. This is still the
+  case at `bcc7f590a` (2026-12-03).
   - Training-view PSNR after 3,000 iterations: 14.0, against 21.1 for `fa05c8022`
     on the same data and flags. Held-out PSNR at 7,000 iterations: 12.1 against
     20.5.
   - Restoring every default that differs between the two builds (calibration
     correction, SH schedule and regularization, opacity learning rate) still gave
     14.4.
-  - At iteration 10 its render of the initial points matched the photographs, so
-    the poses were read correctly.
+  - A bisect gave `0350159a0` as the first bad commit. It hands a PNG image decoded
+    on the CPU to training before the upload to the GPU has finished, so training
+    sees partly stale images. SplatRig writes PNG. JPEG is decoded on the GPU and
+    is not affected.
+  - Held-out PSNR after 3,000 iterations on the 30-panorama scan of 2026-12-02:
+
+    | Build | PSNR |
+    |---|---|
+    | the commit before `0350159a0` | 26.6 |
+    | `0350159a0` | 15.0 |
+    | `0350159a0`, same images as JPEG | 26.5 |
+    | `0350159a0` without the three lines it added in `src/io/pipelined_image_loader.cpp` | 26.6 |
+
+  - Reported upstream as MrNeRF/LichtFeld-Studio#4345. Until it is fixed, use an
+    earlier build or remove those three lines.
+  - Builds from 2026-11-19 turn on calibration correction by default, which fits
+    a small warp per training image. Renders are scored without that warp, so the
+    plain PSNR reads lower:
+    - on the same scan after 30k iterations, 30.5 against 32.9 for `fa05c8022`;
+    - LPIPS 0.157 against 0.167, and 34.7 PSNR after alignment.
   - Before a long run, check a short run's PSNR with `--eval`.
 - **Point colours.** The map is built with 3 cm voxels, falling back to 5 cm if
   2 million voxels are reached; the fallback is reported. Each voxel remembers the

@@ -174,8 +174,9 @@ tools/splatrig-ros start    # 啟動 driver、GLIM 與介面
 python train.py -s ~/splatrig-runs/<錄影名稱>/dataset
 ```
 
-使用 LichtFeld Studio 時請套用遮罩，設備與人才不會被訓練進去。請先用 `--eval` 跑一小段
-確認：`aa9391f80`（2026-12-01）版在這些資料集上無法收斂，`fa05c8022` 則可以（見
+使用 LichtFeld Studio 時請套用遮罩，設備與人才不會被訓練進去。`0350159a0`（2026-11-30）
+之後的版本，在這類 PNG 資料集上無法收斂（MrNeRF/LichtFeld-Studio#4345）。請用更早的版本
+或套用三行修正，並先用 `--eval` 跑一小段確認（見
 [硬體整合](docs/HARDWARE.zh-TW.md#資料集品質步驟)）。
 
 ```sh
