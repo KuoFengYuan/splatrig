@@ -360,8 +360,13 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
   why scans begin by holding still.
 - The map and route grow only while a scan is recorded. After Stop they stay as
   recorded, for review; between scans only the newest scan and the pose update.
-  Before 2026-12-03 the idle console kept adding to them: the console process used
-  about 39% of a core and took in the drift of a rig carried around.
+  Before 2026-12-03 the idle console kept adding to them. They took in the drift of
+  a rig carried around, and the page downloaded the whole map every second
+  (1.1 MB/s at 68k voxels). Idle console memory fell from 238 MB to 99 MB.
+- Idle, the console process uses about 40% of a core either way (39% before the
+  change, 41% after). Nearly all of it is in the thread that runs the ROS callbacks:
+  each LiDAR frame of about 20k points is handled point by point in Python, to
+  repack it for GLIM and to check its time stamps.
   Datasets were never affected: each is rebuilt by its own offline GLIM run.
   Checked by replaying a recorded bag into a console and recording twice: the map
   emptied at each start and was tracked again within 6 s, with one GLIM throughout.
