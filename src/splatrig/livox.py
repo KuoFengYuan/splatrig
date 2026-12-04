@@ -117,8 +117,13 @@ def accel_unit(mean_magnitude: float) -> str:
 
 
 def convert(messages, destination: Path, source: Path, *, lidar_topic="/livox/lidar",
-            imu_topic="/livox/imu", allow_unsynced=False) -> dict:
-    """messages yields (topic, receive_ns, message) in recording order."""
+            imu_topic="/livox/imu", allow_unsynced=False, datagrams=None) -> dict:
+    """messages yields (topic, receive_ns, message) in recording order.
+
+    datagrams, a datagrams.Counts filled while messages is read, marks a recording
+    made from the LiDAR's own datagrams: their headers name the clock, so it is not
+    inferred, and the datagrams that did not arrive are reported.
+    """
     source = source.resolve()
     with new_output(destination, source) as root:
         frames = points = no_return = 0
@@ -175,18 +180,28 @@ def convert(messages, destination: Path, source: Path, *, lidar_topic="/livox/li
                         "linear_acceleration": [a.x, a.y, a.z]}, allow_nan=False) + "\n")
         if not frames or not points:
             raise ValueError(f"No LiDAR points found on {lidar_topic}")
-        clock = assess_clock(offset_steps, frame_steps, backwards)
-        provisional = clock["status"] != "ptp_inferred"
-        if provisional and not allow_unsynced:
-            raise ValueError(f"LiDAR clock status is {clock['status']}, not ptp_inferred; "
-                             "check PTP or pass --allow-unsynced for a provisional recording")
+        if datagrams is not None:
+            # Device timestamps on one named clock; whether that clock is tied to
+            # anything else is for whoever relates a camera to it.
+            clock = {**datagrams.clock(), "offset_backwards_frames": backwards}
+            provisional = clock["status"] not in {"device_power_on", "ptp", "gps"}
+            if provisional:
+                raise ValueError(f"LiDAR clock status is {clock['status']}")
+        else:
+            clock = assess_clock(offset_steps, frame_steps, backwards)
+            provisional = clock["status"] != "ptp_inferred"
+            if provisional and not allow_unsynced:
+                raise ValueError(f"LiDAR clock status is {clock['status']}, not ptp_inferred; "
+                                 "check PTP or pass --allow-unsynced for a provisional recording")
         imu_steps = [b - a for a, b in zip(imu_times, imu_times[1:])]
         latency = sorted(imu_latency)
         mean_magnitude = statistics.fmean(magnitudes) if magnitudes else 0.0
         report = {
             "format": "splatrig-lidar-recording", "version": 1,
-            "source": {"bag": str(source), "lidar_topic": lidar_topic, "imu_topic": imu_topic},
+            "source": ({"datagrams": str(source)} if datagrams is not None else
+                       {"bag": str(source), "lidar_topic": lidar_topic, "imu_topic": imu_topic}),
             "provisional": provisional, "clock": clock,
+            **({"datagrams": datagrams.report()} if datagrams is not None else {}),
             "time_range_ns": [first_time, last_time],
             "lidar": {"frames": frames, "points_written": points,
                       "no_return_excluded": no_return,
@@ -202,8 +217,9 @@ def convert(messages, destination: Path, source: Path, *, lidar_topic="/livox/li
                                            "p50": percentile(latency, 0.5),
                                            "p99": percentile(latency, 0.99)}
                     if latency else None},
-            "not_validated": ["exposure-level accuracy of PTP software timestamps",
-                              "IMU sample timing pattern", "LiDAR/IMU extrinsics",
+            "not_validated": (["exposure-level accuracy of PTP software timestamps"]
+                              if datagrams is None else []) +
+                             ["IMU sample timing pattern", "LiDAR/IMU extrinsics",
                               "trajectory (SLAM is external)"]}
         write_json(root / "recording.json", report)
     return report
