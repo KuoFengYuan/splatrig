@@ -19,6 +19,9 @@ convention check; this is tested on synthetic panoramas, not MAX2 media.
 
 - Record original MID-360 points/IMU with timestamp types and per-point offsets.
   A Mid-360S bag importer with inferred PTP status exists; one stationary bag passed.
+  Recordings of the LiDAR's own datagrams are imported with the clock and the loss
+  read from their headers; one phone-recorded walking scan converts, GLIM not yet
+  run on it.
 - Run GLIM alongside capture; preserve local odometry and final corrected history.
 - Control MAX2 recording and collect preview frames, original chapters and metadata.
 - Identify preview projection and original-media decoding on the intended OS.

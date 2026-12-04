@@ -148,17 +148,49 @@ def run_glim(bag: Path, config: Path, dump: Path, log: Path, domain_id: int):
 STANDARD_GRAVITY = 9.80665
 
 
-def read_imus(capture: Path, video: Path) -> tuple[dict, dict]:
+class BagCapture:
+    """A capture folder from `splatrig live`: a Livox bag and capture-log.json.
+
+    Anything with these attributes and methods can be processed in its place;
+    datagrams.DatagramCapture is the one for a recording of the LiDAR's own
+    datagrams. camera_start_ns is the first guess of when the camera began, in
+    the clock of the LiDAR timestamps.
+    """
+
+    start_method = "record-command acknowledgement"
+
+    def __init__(self, folder: Path):
+        self.folder = Path(folder).resolve()
+        gopro = read_json(self.folder / "capture-log.json").get("gopro", {})
+        self.camera_start_ns = gopro.get("start_ack_ns")
+        self.media = [name for name in gopro.get("new_media", []) if name.endswith(".360")]
+
+    def messages(self, points: bool = True):
+        from .livox import IMU_TYPE, LIDAR_TYPE, read_bag
+        topics = {"/livox/lidar": LIDAR_TYPE, "/livox/imu": IMU_TYPE}
+        if not points:
+            del topics["/livox/lidar"]
+        return read_bag(self.folder / "lidar", topics)
+
+    def import_lidar(self, destination: Path) -> dict:
+        from .livox import import_livox
+        return import_livox(self.folder / "lidar", destination)
+
+
+def capture_source(capture):
+    return capture if hasattr(capture, "import_lidar") else BagCapture(capture)
+
+
+def read_imus(capture, video: Path) -> tuple[dict, dict]:
     """MAX2 GPMF GYRO/ACCL and the Mid-360 IMU (gyro rad/s, accelerometer m/s^2)."""
     from .gpmf import read_imu
-    from .livox import IMU_TYPE, read_bag
     from .max2 import probe
     metadata = probe(video)["metadata"]
     if not metadata:
         raise ValueError(f"{video.name}: no GPMF metadata track")
     camera = read_imu(video, metadata[0])
     lidar = {"times_ns": [], "gyro": [], "accel": []}
-    for _, _, message in read_bag(capture / "lidar", {"/livox/imu": IMU_TYPE}):
+    for _, _, message in capture_source(capture).messages(points=False):
         lidar["times_ns"].append(message.header.stamp.sec * 1_000_000_000 +
                                  message.header.stamp.nanosec)
         g, a = message.angular_velocity, message.linear_acceleration
@@ -169,7 +201,7 @@ def read_imus(capture: Path, video: Path) -> tuple[dict, dict]:
     return camera, lidar
 
 
-def gyro_clock(capture: Path, video: Path, guess_ns: int, rotation=None, imus=None) -> dict:
+def gyro_clock(capture, video: Path, guess_ns: int, rotation=None, imus=None) -> dict:
     """Per-capture camera clock (and optionally rotation) from both gyroscopes."""
     from .gyrocal import calibrate
     camera, lidar = imus or read_imus(capture, video)
@@ -213,7 +245,7 @@ def camera_offset_from_imus(camera: dict, lidar: dict, result: dict,
                     "the camera (about 1-3 cm) is not modeled"}
 
 
-def process_capture(capture: Path, output: Path, *, camera_offset=None,
+def process_capture(capture, output: Path, *, camera_offset=None,
                     camera_ypr=None, calibration: Path | None = None,
                     video: Path | None = None, gopro_host: str | None = None, every=None,
                     spacing_m=0.15, spacing_deg=10.0, max_turn_dps=30.0, width=7680,
@@ -222,7 +254,8 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
                     max_voxels=2_000_000,
                     rig_radius_m=0.08, person_python=None,
                     glim_domain=73, min_clock_correlation=0.9, progress=None) -> dict:
-    """Capture folder from `splatrig live` -> provisional COLMAP dataset.
+    """Capture folder from `splatrig live`, or another capture source (see BagCapture)
+    -> provisional COLMAP dataset.
 
     Frames are chosen along the trajectory (every=None) or every Nth frame; points
     within min_range_m of the LiDAR are dropped; masks/ marks the rig (from the
@@ -237,10 +270,9 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
     from .refine import refine_poses
     from .export import export_colmap
     from .geometry import Trajectory
-    from .glim import import_trajectory, to_glim_bag, write_glim_config
+    from .glim import import_trajectory, write_glim_bag, write_glim_config
     from .gopro import GoPro
     from .keyframes import select_keyframes
-    from .livox import import_livox
     from .max2 import extract, frame_times_ns, probe
     from .panorama import View, panorama_views, seam_margin_deg
     from .personmask import TORCH_PYTHON, run as run_person_masks
@@ -257,7 +289,8 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
         if progress:
             progress(name)
 
-    capture, output = capture.resolve(), output.resolve()
+    source = capture_source(capture)
+    capture, output = source.folder, output.resolve()
     if output.exists():
         raise ValueError(f"Output already exists: {output}")
     if output.is_relative_to(capture):
@@ -274,8 +307,6 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
     else:
         offset_source = "entered by hand"
     camera_offset = tuple(camera_offset)
-    log = read_json(capture / "capture-log.json")
-    gopro = log.get("gopro", {})
     work = output.with_name(f".{output.name}-work")
     if work.exists():
         raise ValueError(f"Working directory already exists: {work}")
@@ -283,9 +314,9 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
     steps = {}
     try:
         step("lidar")
-        steps["lidar"] = import_livox(capture / "lidar", work / "lidar")
+        steps["lidar"] = source.import_lidar(work / "lidar")
         step("slam")
-        steps["glim_bag"] = to_glim_bag(capture / "lidar", work / "glim-input")
+        steps["glim_bag"] = write_glim_bag(source.messages(), work / "glim-input", capture)
         write_glim_config(work / "glim-config")
         run_glim(work / "glim-input/bag", work / "glim-config", work / "glim-dump",
                  work / "glim.log", glim_domain)
@@ -295,7 +326,7 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
         trajectory = Trajectory(read_jsonl(work / "trajectory/trajectory.jsonl"))
         step("video")
         if video is None:
-            media = [name for name in gopro.get("new_media", []) if name.endswith(".360")]
+            media = source.media
             if len(media) != 1:
                 raise ValueError(f"Expected one new MAX2 .360 file, found {media}; "
                                  "pass --video for other cases")
@@ -304,11 +335,11 @@ def process_capture(capture: Path, output: Path, *, camera_offset=None,
             (work / "media").mkdir()
             video = work / "media" / Path(media[0]).name
             GoPro(gopro_host, timeout=60).download(media[0], video)
-        if "start_ack_ns" not in gopro:
-            raise ValueError("capture-log.json has no MAX2 start time for the provisional clock")
-        camera_start, method = gopro["start_ack_ns"], "record-command acknowledgement"
+        if source.camera_start_ns is None:
+            raise ValueError("The capture has no MAX2 start time for the provisional clock")
+        camera_start, method = source.camera_start_ns, source.start_method
         try:
-            clock = gyro_clock(capture, video, gopro["start_ack_ns"],
+            clock = gyro_clock(source, video, source.camera_start_ns,
                                rotation["R_lidar_gpmf"] if rotation else None)
             steps["gyro_clock"] = {k: clock[k] for k in ("offset_ns", "magnitude_correlation")}
             if clock["magnitude_correlation"] >= min_clock_correlation:

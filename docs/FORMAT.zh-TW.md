@@ -188,6 +188,33 @@ PTP 設定需另外記錄。
 匯入器執行時需要 ROS 2 與驅動的訊息套件，請在 source 兩個環境後以系統 Python
 執行。離線核心不匯入 ROS。
 
+### 直接從 LiDAR 的 datagram
+
+如果錄製端原樣保存 Mid-360 系列 LiDAR 的 UDP datagram、中間沒有 ROS 驅動，可以經由
+`splatrig.datagrams` 得到同樣的錄製資料。呼叫端依到達順序提供
+`(kind, receive_ns, payload)`，`kind` 是 `point` 或 `imu`；手機 app 的掃描包就是由它
+自己的 server 工具這樣讀進來的。這條路完全不匯入 ROS。
+
+- 點雲 datagram 依驅動發布的方式組成 100 ms 的幀：逐點時間 = datagram 的時間戳 +
+  序號 ×（時間間隔 ÷ 點數），座標由 32 位元（公釐）或 16 位元（公分）的直角座標格式
+  換算成公尺。球座標的點會被拒絕。IMU 加速度維持 g，和驅動回報的一樣。
+- 時鐘是讀出來的，不是推斷的：每個標頭都寫明時間類型，記錄為 `clock.status` 的
+  `device_power_on`、`ptp` 或 `gps`。時間類型中途改變的錄製會被拒絕。開機時鐘對點雲
+  與 IMU 而言是一致的擷取時鐘，不標記為暫定；把相機對到這個時鐘是相機時鐘的事，
+  暫定標記留在那裡。
+- `recording.json` 多了 `datagrams`：每一種各自列出使用的 datagram 數、依標頭計數少掉
+  的數量，以及因格式錯誤、校驗碼不符或時間沒有前進而沒有使用的數量。有洞的幀就是
+  比較短，不會補點。
+- `receive_ns` 應該已經換到 LiDAR 的時鐘。`receive_offset()` 用等待最短的那個
+  datagram 算出錄製端時鐘減 LiDAR 時鐘，這是含最短傳輸時間的初步估計。
+
+`process_capture` 可以用這樣的錄製取代擷取資料夾（`datagrams.DatagramCapture`）；
+GLIM 的輸入 bag 這時由同樣的幀寫出，這一步仍然需要 ROS 2。
+
+已用一筆手機錄下的 Mid-360S 走動掃描檢查過（24 秒，沒有遺失 datagram）：245 幀、
+390 萬個回波，IMU 為 200.0 Hz。用手機自己的里程計位姿擺放這些點，地圖在記錄的時間戳
+上最銳利，往前或往後偏 50 ms 都會多佔三分之一的體素。還沒有用這種錄製跑過 GLIM。
+
 ## 輸出與限制
 
 重播輸出 PLY、image-poses.jsonl、report.json 與內嵌資料的瀏覽器預覽。

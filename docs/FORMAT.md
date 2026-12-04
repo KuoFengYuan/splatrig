@@ -209,6 +209,41 @@ The importer needs ROS 2 and the driver's message package at run time, so run it
 with the system Python after sourcing both environments. The offline core does
 not import ROS.
 
+### From the LiDAR's own datagrams
+
+A recorder that keeps a Mid-360 series LiDAR's UDP datagrams unchanged, with no ROS
+driver in between, gives the same recording through `splatrig.datagrams`. The
+caller supplies `(kind, receive_ns, payload)` in arrival order, `kind` being
+`point` or `imu`; a phone app's capture bundle is read this way by its own server
+tool. Nothing in this path imports ROS.
+
+- Point datagrams are gathered into 100 ms frames as the driver publishes them:
+  per-point time = the datagram's timestamp + index × (time interval ÷ points),
+  coordinates in meters from the Cartesian 32-bit (mm) or 16-bit (cm) layout.
+  Spherical points are refused. IMU acceleration stays in g, as the driver reports it.
+- The clock is read, not inferred: each header names its time type, recorded as
+  `clock.status` `device_power_on`, `ptp` or `gps`. A recording whose time type
+  changes is refused. A power-on clock is a consistent acquisition clock for points
+  and IMU and is not marked provisional; tying a camera to it is the camera clock's
+  business and stays provisional there.
+- `recording.json` gains `datagrams`: per kind, the datagrams used, those missing by
+  the header counter, and those left out as malformed, failing their checksum or
+  not advancing their stream's clock. A hole leaves its frame short; no point is
+  invented.
+- `receive_ns` should already be in the LiDAR's clock. `receive_offset()` gives the
+  recorder's clock minus the LiDAR's from the datagram that waited least, a first
+  guess that includes the quickest transit.
+
+`process_capture` accepts such a recording in place of a capture folder
+(`datagrams.DatagramCapture`); the GLIM input bag is then written from the same
+frames, which still needs ROS 2.
+
+Checked on one phone-recorded walking scan of a Mid-360S (24 s, no datagram lost):
+245 frames, 3.9 million returns, IMU at 200.0 Hz. Placed with the phone's own
+odometry poses, the points form the sharpest map at the recorded timestamps, and a
+50 ms shift either way spreads it over a third more voxels. GLIM has not been run
+on such a recording.
+
 ## Outputs and limits
 
 Replay writes a PLY, image-poses.jsonl, report.json and an embedded browser preview.

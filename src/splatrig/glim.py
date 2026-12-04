@@ -41,18 +41,49 @@ def pack_timed_points(points) -> tuple[bytes, int]:
 
 def to_glim_bag(bag: Path, destination: Path, *, lidar_topic="/livox/lidar",
                 imu_topic="/livox/imu", points_topic="/livox/points") -> dict:
-    try:
-        import rosbag2_py
-        from rclpy.serialization import serialize_message
-        from sensor_msgs.msg import PointCloud2, PointField
-    except ImportError as error:
-        raise ValueError(ros_import_error(error)) from error
     if not bag.exists():
         raise ValueError(f"Bag not found: {bag}")
+    return write_glim_bag(read_bag(bag, {lidar_topic: LIDAR_TYPE, imu_topic: IMU_TYPE}),
+                          destination, bag, lidar_topic=lidar_topic, imu_topic=imu_topic,
+                          points_topic=points_topic)
+
+
+def write_glim_bag(messages, destination: Path, source: Path, *, lidar_topic="/livox/lidar",
+                   imu_topic="/livox/imu", points_topic="/livox/points") -> dict:
+    """messages yields (topic, receive_ns, message) as livox.read_bag() does.
+
+    Messages read from a bag are ROS messages already. Plain ones, put together
+    from the LiDAR's datagrams, are copied field by field into ROS messages here.
+    """
+    try:
+        import rosbag2_py
+        from builtin_interfaces.msg import Time
+        from rclpy.serialization import serialize_message
+        from sensor_msgs.msg import Imu, PointCloud2, PointField
+        from std_msgs.msg import Header
+    except ImportError as error:
+        raise ValueError(ros_import_error(error)) from error
+
+    def ros_header(value):
+        if isinstance(value, Header):
+            return value
+        return Header(frame_id=value.frame_id,
+                      stamp=Time(sec=value.stamp.sec, nanosec=value.stamp.nanosec))
+
+    def ros_imu(message):
+        if isinstance(message, Imu):
+            return message
+        copy = Imu(header=ros_header(message.header))
+        for name in ("angular_velocity", "linear_acceleration"):
+            for axis in "xyz":
+                setattr(getattr(copy, name), axis, float(getattr(getattr(message, name), axis)))
+        copy.orientation_covariance[0] = -1.0  # no orientation estimate, as REP 145 marks it
+        return copy
+
     fields = [PointField(name=name, offset=offset, datatype=PointField.FLOAT32, count=1)
               for name, offset in TIMED_FIELDS]
     frames = imu = points = 0
-    with new_output(destination, bag) as root:
+    with new_output(destination, source) as root:
         writer = rosbag2_py.SequentialWriter()
         writer.open(rosbag2_py.StorageOptions(uri=str(root / "bag"), storage_id="mcap"),
                     rosbag2_py.ConverterOptions("cdr", "cdr"))
@@ -60,11 +91,10 @@ def to_glim_bag(bag: Path, destination: Path, *, lidar_topic="/livox/lidar",
                                               (imu_topic, IMU_TYPE)]):
             writer.create_topic(rosbag2_py.TopicMetadata(
                 id=index, name=name, type=kind, serialization_format="cdr"))
-        for topic, receive_ns, message in read_bag(bag, {lidar_topic: LIDAR_TYPE,
-                                                        imu_topic: IMU_TYPE}):
+        for topic, receive_ns, message in messages:
             if topic == lidar_topic:
                 data, count = pack_timed_points(message.points)
-                cloud = PointCloud2(header=message.header, height=1, width=count,
+                cloud = PointCloud2(header=ros_header(message.header), height=1, width=count,
                                     fields=fields, is_bigendian=False,
                                     point_step=TIMED_POINT.size,
                                     row_step=TIMED_POINT.size * count, is_dense=True)
@@ -72,13 +102,13 @@ def to_glim_bag(bag: Path, destination: Path, *, lidar_topic="/livox/lidar",
                 writer.write(points_topic, serialize_message(cloud), receive_ns)
                 frames += 1
                 points += count
-            else:
-                writer.write(imu_topic, serialize_message(message), receive_ns)
+            elif topic == imu_topic:
+                writer.write(imu_topic, serialize_message(ros_imu(message)), receive_ns)
                 imu += 1
         del writer
         if not frames:
             raise ValueError(f"No frames on {lidar_topic}")
-        report = {"source_bag": str(bag.resolve()), "points_topic": points_topic,
+        report = {"source": str(Path(source).resolve()), "points_topic": points_topic,
                   "imu_topic": imu_topic, "frames": frames, "points": points,
                   "imu_messages": imu,
                   "point_fields": "x y z intensity (float32), t float32 seconds after "
