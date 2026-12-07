@@ -1079,11 +1079,12 @@ async function renderReview(body) {
   if (G && G.skipped) notes.push(["warn", `${G.skipped} stretch${G.skipped > 1 ? "es were" : " was"} too fast for photos`]);
   if (G && G.max_new_ground_m >= 8) notes.push(["warn", `Walked ${G.max_new_ground_m} m without returning to a scanned area; drift may remain`]);
   if (G && G.returns) notes.push(["good", `Returned to scanned areas ${G.returns} time${G.returns > 1 ? "s" : ""}`]);
-  if (!video) notes.push(["bad", "No MAX2 video in this scan: it can be neither a calibration nor a dataset"]);
+  if (!video) notes.push(["bad", own ? "No MAX2 video in this scan: it can be neither a calibration nor a dataset"
+    : `The camera was not recording during this scan (LiDAR only), so it cannot become a 3DGS dataset. Scan again with the MAX2 connected to the ${s.source}.`]);
   for (const [c, x] of s.notes || []) notes.push([c, x]);
   if (!own) {
     if (s.purpose === "calibration") notes.push(["", `A calibration scan: the ${s.source} worked out the camera mount from it. Make datasets from ordinary scans.`]);
-    else if (!s.source_calibration) notes.push(["bad", s.source_calibration_problem || `No calibration came with this ${s.source} scan`]);
+    else if (video && !s.source_calibration) notes.push(["bad", s.source_calibration_problem || `No calibration came with this ${s.source} scan`]); // without video the calibration is beside the point
   } else if (s.current_calibration) notes.push(["good", "This scan is the current calibration"]);
   else if (!cal) notes.push(["", "No calibration yet. If this scan turned the fixed rig about all three axes, use it as the calibration."]);
   if (notes.length) out.push(el("ul", {className: "notes"}, ...notes.map(([c, x]) => el("li", {className: c, textContent: x}))));
