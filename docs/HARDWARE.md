@@ -398,6 +398,48 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
 - `splatrig ros-pointcloud` republishes CustomMsg as PointCloud2 for RViz2/Foxglove
   (no per-point time).
 
+### Scans from other recorders
+
+A capture source lets **Scans** list and process folders that another recorder
+wrote beside the console's own, such as the capture bundles of the SplatRig Capture
+phone app. SplatRig does not read their format; the source does, and SplatRig
+calls it (`sources.py`, which also describes what a source provides).
+
+- **Setup:** the source's package must import in the console's Python. With
+  `tools/splatrig-ros`, put its path in `SPLATRIG_PYTHONPATH` in
+  `~/.config/splatrig/env`. `SPLATRIG_SOURCES` names the source modules, separated
+  by commas. Without it the console tries `splatrig_capture.console` and carries on
+  when that is not installed; a source that fails to import is reported at start.
+- **Listing:** such a scan carries the source's tag (for example iPhone), its
+  duration and walked distance, and the notes the source gives, such as the phone's
+  check that the camera mount has not moved.
+- **Calibration:** each scan brings its own, found by the source. The console's
+  current calibration and camera offset neither apply to it nor change because of
+  it, so **Use as calibration** and the offset fields are not shown. A scan without
+  a calibration, a calibration scan and a scan without MAX2 video are refused with
+  the reason.
+- **Datasets:** **Make 3DGS dataset** runs the source's processing in the same queue
+  and output root, with the steps the source names. A phone bundle's first step
+  copies the `.360` from the MAX2 on USB.
+- **Import:** a source that can read a device adds a bar at the top of **Scans**.
+  - It shows whether the device is connected, offers **Import new scans**, and
+    shows progress while copying.
+  - When done, it lists what was imported, what was already here and what was
+    refused, with the reason.
+  - Imports are refused while recording.
+- Checked with stand-in sources in the tests. Checked once in a browser (1280 and
+  390 px wide, no page errors) with the 2026-12-04 phone bundle, through a
+  temporary adapter around SplatRig Capture's existing `process`:
+  - the scan was imported from a copy of the app's Documents folder, with its
+    calibration found through the phone's mount check;
+  - the dataset was made from the page: 152 images from 19 positions, 469,915
+    coloured points, the same as the command line on that bundle;
+  - the adapter read the `.360` from a local copy, because the MAX2 had been
+    unplugged; the page reported the missing camera on the first attempt.
+
+  Importing from an iPhone over USB, and the source that SplatRig Capture will
+  provide, are not yet checked.
+
 ## GLIM bridge
 
 GLIM reads PointCloud2 with a per-point time field and not Livox CustomMsg.

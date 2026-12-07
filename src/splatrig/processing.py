@@ -6,6 +6,10 @@ One job runs at a time in a background thread. Results go to an output root
 modified, and every job writes a new folder that the pipeline publishes only on
 success. The console remembers the newest calibration and camera offset in
 <root>/console.json, so a restarted console shows the camera pose again.
+
+A capture from another recorder (see sources.py) is made into a dataset by its
+source, with the calibration that came with it; the console's own calibration and
+camera offset neither apply to it nor change because of it.
 """
 
 from __future__ import annotations
@@ -16,6 +20,8 @@ from pathlib import Path
 import re
 import threading
 import time
+
+from .sources import find
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SETTINGS = "console.json"
@@ -53,16 +59,34 @@ def default_process(capture, output, *, calibration, camera_offset, gopro_host=N
                            progress=progress)
 
 
+def dataset_result(report: dict) -> dict:
+    """The facts the console shows about a finished dataset."""
+    steps = report.get("steps", {})
+    mask = steps.get("masks", {})
+    people = mask.get("people", {})
+    keyframes = steps.get("keyframes", {})
+    return {"dataset": report.get("dataset"),
+            "images": steps.get("dataset", {}).get("frames"),
+            "points": steps.get("dataset", {}).get("voxel_points"),
+            "keyframes": keyframes.get("selected"),
+            "too_fast": keyframes.get("too_fast"),
+            "masks": mask.get("masks"),
+            "people": people.get("person_fraction_by_camera") is not None,
+            "mask_note": people.get("skipped") or people.get("failed"),
+            "provisional": report.get("provisional", True)}
+
+
 class Processor:
     def __init__(self, captures: Path, root: Path, gopro_host: str | None = None,
                  calibrate=default_calibrate, process=default_process, on_mount=None,
-                 on_finish=None):
+                 on_finish=None, sources=()):
         self.captures, self.root = captures, root
+        self.sources = list(sources)
         self.gopro_host = gopro_host
         self.calibrate, self.process = calibrate, process
         self.on_mount = on_mount  # called with (calibration path, offset) after a change
         self.on_finish = on_finish  # called with each finished job
-        self.queue = []  # waiting jobs: {"kind", "capture", "offset"}
+        self.queue = []  # waiting jobs: {"kind", "capture", "offset", "calibration"}
         self.lock = threading.Lock()
         self.job = None
         self.thread = None
@@ -106,9 +130,31 @@ class Processor:
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise ValueError("Unknown capture")
         folder = self.captures / name
-        if not (folder / "capture-log.json").is_file():
-            raise ValueError(f"{name} is not a capture recorded by the console")
+        if not (folder / "capture-log.json").is_file() and self.source(folder) is None:
+            raise ValueError(f"{name} is not a capture the console can process")
         return folder
+
+    def source(self, folder: Path):
+        """The capture source of a folder not recorded by the console, or None."""
+        if (folder / "capture-log.json").is_file():
+            return None
+        return find(self.sources, folder)
+
+    def source_calibration(self, source, folder: Path, kind: str) -> str:
+        """The calibration a source capture brings, or why it cannot be processed."""
+        if kind != "dataset":
+            raise ValueError(f"{source.LABEL} scans bring their calibration with them; "
+                             "calibrate the mount where they were recorded")
+        described = source.describe(folder)
+        if described.get("purpose") == "calibration":
+            raise ValueError("This is a calibration scan; make datasets from ordinary scans")
+        if not (described.get("video") or []):
+            raise ValueError("This scan has no MAX2 recording, so it cannot become a dataset")
+        calibration = described.get("calibration")
+        if not calibration:
+            raise ValueError(described.get("calibration_problem") or
+                             f"No calibration came with this {source.LABEL} scan")
+        return str(calibration)
 
     def list_captures(self, limit=30) -> list[dict]:
         found = []
@@ -164,7 +210,9 @@ class Processor:
             raise ValueError("Unknown job")
         capture = self.capture(name)
         offset = camera_offset(offset if offset is not None else self.settings["camera_offset"])
-        if kind == "dataset" and self.calibration() is None:
+        source = self.source(capture)
+        calibration = self.source_calibration(source, capture, kind) if source else None
+        if kind == "dataset" and source is None and self.calibration() is None:
             raise ValueError("No calibration yet: record a rotation of the fixed rig, "
                              "then press Use as calibration")
         with self.lock:
@@ -172,22 +220,26 @@ class Processor:
                 if any(q["capture"] == name and q["kind"] == kind for q in self.queue) or \
                         (self.job["capture"] == name and self.job["kind"] == kind):
                     raise ValueError(f"{name} is already waiting for this job")
-                self.queue.append({"kind": kind, "capture": name, "offset": offset})
+                self.queue.append({"kind": kind, "capture": name, "offset": offset,
+                                   "calibration": calibration})
                 return self._status()
-            self._begin(kind, capture, name, offset)
+            self._begin(kind, capture, name, offset, calibration)
         return self.status()
 
-    def _begin(self, kind, capture: Path, name: str, offset):
-        """Start a job now (lock held)."""
+    def _begin(self, kind, capture: Path, name: str, offset, calibration=None):
+        """Start a job now (lock held). calibration is set for a source capture."""
+        source = self.source(capture) if calibration else None
         output = unique_folder(self.root, f"calibration-{name}" if kind == "calibrate"
                                else name)
         self.job = {"kind": kind, "capture": name, "output": str(output),
-                    "stages": STAGES[kind], "stage": None,
+                    "stages": list(getattr(source, "STAGES", STAGES[kind])), "stage": None,
                     "started_ns": time.time_ns(), "finished_ns": None,
-                    "error": None, "result": None}
+                    "error": None, "result": None,
+                    "source": source.LABEL if source else None, "calibration": calibration}
         job = self.job
         self.root.mkdir(parents=True, exist_ok=True)
-        self.thread = threading.Thread(target=self._run, args=(job, capture, output, offset),
+        self.thread = threading.Thread(target=self._run,
+                                       args=(job, capture, output, offset, source),
                                        daemon=True)
         self.thread.start()
 
@@ -196,13 +248,17 @@ class Processor:
             self.queue = [q for q in self.queue if q["capture"] != name]
         return self.status()
 
-    def _run(self, job, capture: Path, output: Path, offset):
+    def _run(self, job, capture: Path, output: Path, offset, source=None):
         def progress(stage):
             with self.lock:
                 job["stage"] = stage
         result = error = None
         try:
-            if job["kind"] == "calibrate":
+            if source is not None:
+                report = source.process(capture, output, calibration=Path(job["calibration"]),
+                                        gopro_host=self.gopro_host, progress=progress)
+                result = dataset_result(report)
+            elif job["kind"] == "calibrate":
                 report = self.calibrate(capture, output, gopro_host=self.gopro_host,
                                         progress=progress)
                 result = {"calibration": str(output / "calibration.json"),
@@ -224,23 +280,12 @@ class Processor:
                 report = self.process(capture, output, calibration=self.calibration(),
                                       camera_offset=None if same else offset,
                                       gopro_host=self.gopro_host, progress=progress)
-                steps = report.get("steps", {})
-                mask = steps.get("masks", {})
-                people = mask.get("people", {})
-                keyframes = steps.get("keyframes", {})
-                result = {"dataset": report.get("dataset"),
-                          "images": steps.get("dataset", {}).get("frames"),
-                          "points": steps.get("dataset", {}).get("voxel_points"),
-                          "keyframes": keyframes.get("selected"),
-                          "too_fast": keyframes.get("too_fast"),
-                          "masks": mask.get("masks"),
-                          "people": people.get("person_fraction_by_camera") is not None,
-                          "mask_note": people.get("skipped") or people.get("failed"),
-                          "provisional": report.get("provisional", True)}
+                result = dataset_result(report)
                 self.settings["camera_offset"] = list(offset)
-            self.save_settings()
-            if self.on_mount:
-                self.on_mount(self.calibration(), tuple(self.settings["camera_offset"]))
+            if source is None:
+                self.save_settings()
+                if self.on_mount:
+                    self.on_mount(self.calibration(), tuple(self.settings["camera_offset"]))
         except Exception as failure:  # reported in the console, never raised into the server
             error = str(failure) if isinstance(failure, ValueError) else \
                 f"{type(failure).__name__}: {failure}"
@@ -258,7 +303,8 @@ class Processor:
                     capture = self.capture(item["capture"])
                 except ValueError:  # deleted while waiting
                     continue
-                self._begin(item["kind"], capture, item["capture"], item["offset"])
+                self._begin(item["kind"], capture, item["capture"], item["offset"],
+                            item.get("calibration"))
                 break
 
     def interrupted(self) -> str | None:

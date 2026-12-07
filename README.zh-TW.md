@@ -160,6 +160,9 @@ tools/splatrig-ros start    # 啟動 driver、GLIM 與介面
 - 刪除會把錄影和結果移到「最近刪除」，保留 30 天。
 - 永久刪除要輸入 DELETE。
 - 目前校正所用的那段錄影不能刪除。
+- 其他錄製程式的錄影（例如 SplatRig Capture 手機 app）在其伺服器套件提供擷取來源時也會
+  列出。這些錄影帶著自己的校正，最上方的 **Import new scans** 會從連線的手機複製新錄影（見
+  [硬體整合](docs/HARDWARE.zh-TW.md#其他錄製程式的掃描)）。
 
 資料集寫在 `~/splatrig-runs/<錄影名稱>/dataset/`，為 COLMAP 格式：`images/`、
 `sparse/0/`、有顏色的 `points.ply`，以及遮掉設備與人的 `masks/`。之前的錄影在

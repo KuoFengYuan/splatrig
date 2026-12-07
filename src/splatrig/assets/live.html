@@ -145,6 +145,13 @@ details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid
 .tag.good { color: var(--ok); border-color: rgba(48, 209, 88, .5); } .tag.bad { color: var(--bad); border-color: rgba(255, 69, 58, .5); }
 .tag.accent { color: var(--accent); border-color: rgba(10, 132, 255, .6); }
 .empty { display: grid; gap: 4px; text-align: center; padding: 24px 8px; color: var(--muted); }
+.imports { display: grid; gap: 8px; margin-bottom: 10px; }
+.import { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--line); }
+.import-head { display: flex; align-items: center; gap: 10px; }
+.import-head > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.import-head small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.import .progress, .import .notes { margin: 0; }
 .empty b { color: var(--text); }
 .row-link { background: none; border: 0; color: var(--accent); padding: 8px 0; font-size: 13px; text-align: left; }
 .danger { min-height: 42px; border-radius: 12px; font-weight: 600; background: rgba(255, 69, 58, .14); color: #ff8a80;
@@ -709,6 +716,7 @@ function render(s) {
     const K = s.coach;
     if (!(K && K.outcome === "done" && K.capture === reviewCapture)) openSheet("review"); }
   wasRecording = rec;
+  renderImports(s.imports);
   if (sheetMode === "process") renderSheet();
 }
 setInterval(status, 500); status();
@@ -800,7 +808,7 @@ $("coach-cancel").addEventListener("click", () => post("/api/record/stop").then(
 const STAGE = {lidar: "Read LiDAR", slam: "SLAM (GLIM)", video: "MAX2 video", frames: "Choose photos", assembly: "Assemble",
   views: "Cut views", masks: "LiDAR operator estimate", colors: "Colour points", export: "Export COLMAP",
 
-  people: "Rig and person masks", refine: "Refine poses from the photos (COLMAP)",
+  people: "Rig and person masks", refine: "Refine poses from the photos (COLMAP)", download: "Copy MAX2 video",
   fit: "Fit gyroscopes and accelerometers"};
 function openSheet(mode) { sheetMode = mode; $("sheet").hidden = false; $("t-captures").setAttribute("aria-pressed", String(mode === "library" || mode === "deleted"));
   renderSheet().then(() => { const first = $("sheet").querySelector(".primary, .list button, .close"); if (first) first.focus(); }); }
@@ -848,9 +856,59 @@ function saveCover(id) { // a snapshot of the live map, taken right after drawin
     c.getContext("2d").drawImage(canvas, 0, 0, c.width, c.height);
     post("/api/scans/cover", {id, jpeg: c.toDataURL("image/jpeg", 0.8).split(",")[1]}).catch(() => {}); } catch (e) { /* no cover */ }
 }
+// Scans from other recorders (a phone app) are brought in here; the bar shows each
+// source's device and its import, and updates in place while one runs.
+let importSources = [], importSeen = "";
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+function importBar(jobs) {
+  if (!importSources.length) return null;
+  const box = el("div", {className: "imports", id: "import-bar"});
+  for (const src of importSources) {
+    const job = (jobs && jobs[src.label]) || src.job, running = !!(job && !job.finished_ns), p = job && job.progress;
+    const head = el("div", {className: "import-head"}, el("div", {},
+      el("b", {textContent: running ? `Importing from the ${src.label}` : `Scans on the ${src.label}`}),
+      el("small", {textContent: running ? (p && p.count ? `Scan ${p.index} of ${p.count} · ${fmtBytes(p.bytes)} of ${fmtBytes(p.total)}`
+        : "Looking for new scans…") : src.message || ""})));
+    if (!running) {
+      const go = el("button", {type: "button", className: (src.connected ? "primary" : "secondary") + " small",
+        textContent: src.connected ? "Import new scans" : "Check again"});
+      go.addEventListener("click", () => src.connected
+        ? post("/api/imports/start", {label: src.label}).then(() => { showError(); status(); renderSheet(); }, showError) : renderSheet());
+      head.append(go);
+    }
+    const parts = [head];
+    if (running && p && p.total) parts.push(el("div", {className: "progress", role: "progressbar", ariaLabel: "Import progress",
+      ariaValuemin: "0", ariaValuemax: "100", ariaValuenow: String(Math.round(100 * p.bytes / p.total))},
+      el("div", {style: `width:${Math.round(100 * p.bytes / p.total)}%`})));
+    if (!running && job) {
+      const r = job.result || {}, notes = [];
+      if (job.error) notes.push(["bad", job.error]);
+      else {
+        const got = (r.imported || []).length, had = (r.already || []).length;
+        notes.push(got ? ["good", `Imported ${plural(got, "new scan")}` + (had ? ` · ${had} already here` : "")]
+          : ["", had ? `No new scans · ${had} already here` : "No scans on the phone yet"]);
+        if (r.calibration && r.calibration.new) notes.push(["good", "Kept the phone's camera calibration" + (r.calibration.scan ? ` (scan ${r.calibration.scan})` : "")]);
+        for (const f of r.failed || []) notes.push(["bad", `${f.scan}: ${f.error}`]);
+      }
+      parts.push(el("ul", {className: "notes"}, ...notes.map(([c, x]) => el("li", {className: c, textContent: x}))));
+    }
+    box.append(el("div", {className: "import"}, ...parts));
+  }
+  return box;
+}
+function renderImports(jobs) { // called with each status while the library is open
+  const sig = JSON.stringify(Object.entries(jobs || {}).map(([k, j]) => [k, j.finished_ns, j.progress]));
+  if (sig === importSeen) return;
+  const was = importSeen; importSeen = sig;
+  if (sheetMode !== "library" || !was) return;
+  const running = Object.values(jobs || {}).some((j) => !j.finished_ns), bar = $("import-bar");
+  if (running && bar) bar.replaceWith(importBar(jobs)); else renderSheet(); // finished: list the new scans
+}
 async function renderLibrary(body) {
   let data;
-  try { data = await getJSON("/api/scans?" + new URLSearchParams(libraryQuery)); } catch (e) { body.replaceChildren(el("p", {textContent: String(e.message || e)})); return; }
+  try { [data, {sources: importSources}] = await Promise.all([getJSON("/api/scans?" + new URLSearchParams(libraryQuery)),
+    getJSON("/api/imports").catch(() => ({sources: []}))]); }
+  catch (e) { body.replaceChildren(el("p", {textContent: String(e.message || e)})); return; }
   if (sheetMode !== "library") return;
   $("sheet-title").textContent = selecting ? `${selected.size} selected` : `Scans (${data.total})`;
   const st = data.storage, keep = document.activeElement && document.activeElement.type === "search";
@@ -859,14 +917,15 @@ async function renderLibrary(body) {
   const pick = el("button", {type: "button", className: "secondary small", textContent: selecting ? "Cancel" : "Select"});
   pick.addEventListener("click", () => { selecting = !selecting; selected.clear(); renderSheet(); });
   const out = [el("p", {className: "sub", textContent: `Recordings ${fmtBytes(st.recordings_bytes)} · results ${fmtBytes(st.outputs_bytes)} · ${fmtBytes(st.free_bytes)} free`}),
-    el("div", {className: "controls"}, search,
+    importBar(S && S.imports), el("div", {className: "controls"}, search,
       choice([["newest", "Newest first"], ["oldest", "Oldest first"], ["name", "By name"], ["largest", "Largest first"]], libraryQuery.sort, "Sort scans", (v) => { libraryQuery.sort = v; renderSheet(); }),
       choice([["all", "All scans"], ["dataset", "With a dataset"], ["unprocessed", "No dataset yet"]], libraryQuery.filter, "Filter scans", (v) => { libraryQuery.filter = v; renderSheet(); }),
       pick)];
   if (data.found !== data.total) out.push(el("p", {className: "sub", textContent: `${data.found} found`}));
   if (!data.scans.length) {
     out.push(el("div", {className: "empty"}, el("b", {textContent: data.total ? "No scans match" : "No scans yet"}),
-      el("span", {textContent: data.total ? "" : "Recorded scans are kept here for review, processing and deletion."})));
+      el("span", {textContent: data.total ? "" : "Recorded scans are kept here for review, processing and deletion" +
+        (importSources.length ? `, with scans imported from the ${importSources.map((x) => x.label).join(" and ")}.` : ".")})));
     if (data.total) { const all = el("button", {type: "button", className: "secondary", textContent: "Show all scans"});
       all.addEventListener("click", () => { libraryQuery = {sort: libraryQuery.sort, filter: "all", q: ""}; renderSheet(); }); out.push(all); }
   }
@@ -897,7 +956,7 @@ async function renderLibrary(body) {
   }
   const trash = el("button", {type: "button", className: "row-link", textContent: `Recently Deleted (${data.deleted})`});
   trash.addEventListener("click", () => openSheet("deleted")); out.push(trash);
-  body.replaceChildren(...out);
+  body.replaceChildren(...out.filter(Boolean));
   if (keep) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); }
 }
 async function renderDeleted(body) {
@@ -936,7 +995,9 @@ async function renderReview(body) {
   if (sheetMode !== "review") return;
   const s = data.scans.find((x) => x.id === reviewCapture), P = S.process, job = P && P.job, busy = !!(job && !job.finished_ns);
   if (!s) { $("sheet-title").textContent = "Scan"; body.replaceChildren(el("p", {textContent: "This scan is no longer in the library."})); return; }
-  const G = reviewGuide || s.guide, cal = P && P.calibration, video = s.video.length > 0;
+  const G = reviewGuide || s.guide, video = s.video.length > 0, own = !s.source;
+  // A source's scan (e.g. from the phone) carries its calibration; the console's applies to its own scans.
+  const cal = own ? P && P.calibration : s.source_calibration && s.purpose !== "calibration";
   $("sheet-title").textContent = (reviewGuide ? "✓ " : "") + s.name;
   const head = el("div", {className: "rename"});
   if (renaming) {
@@ -952,7 +1013,8 @@ async function renderReview(body) {
     head.append(el("p", {className: "sub", textContent: `${fmtDate(s.started)} · ${fmtBytes(s.size_bytes)}`}), edit);
   }
   const out = [head, el("div", {className: "facts"}, fact(s.duration_s != null ? fmtClock(s.duration_s) : "—", "duration"),
-    fact(G ? `${G.distance_m.toFixed(1)} m` : "—", "walked"), fact(G ? String(G.photos) : "—", "photos"),
+    fact(G ? `${G.distance_m.toFixed(1)} m` : s.distance_m != null ? `${s.distance_m.toFixed(1)} m` : "—", "walked"),
+    fact(G ? String(G.photos) : "—", "photos"),
     fact(G && G.coverage != null ? `${Math.round(G.coverage * 100)}%` : "—", "coverage"))];
   const notes = [];
   if (s.status === "failed") notes.push(["bad", `The last processing failed: ${s.last_error}`]);
@@ -963,7 +1025,11 @@ async function renderReview(body) {
   if (G && G.max_new_ground_m >= 8) notes.push(["warn", `Walked ${G.max_new_ground_m} m without returning to a scanned area; drift may remain`]);
   if (G && G.returns) notes.push(["good", `Returned to scanned areas ${G.returns} time${G.returns > 1 ? "s" : ""}`]);
   if (!video) notes.push(["bad", "No MAX2 video in this scan: it can be neither a calibration nor a dataset"]);
-  if (s.current_calibration) notes.push(["good", "This scan is the current calibration"]);
+  for (const [c, x] of s.notes || []) notes.push([c, x]);
+  if (!own) {
+    if (s.purpose === "calibration") notes.push(["", `A calibration scan: the ${s.source} worked out the camera mount from it. Make datasets from ordinary scans.`]);
+    else if (!s.source_calibration) notes.push(["bad", s.source_calibration_problem || `No calibration came with this ${s.source} scan`]);
+  } else if (s.current_calibration) notes.push(["good", "This scan is the current calibration"]);
   else if (!cal) notes.push(["", "No calibration yet. If this scan turned the fixed rig about all three axes, use it as the calibration."]);
   if (notes.length) out.push(el("ul", {className: "notes"}, ...notes.map(([c, x]) => el("li", {className: c, textContent: x}))));
   const button = (text, kind, action, disabled) => { const b = el("button", {type: "button", className: kind, textContent: text});
@@ -976,8 +1042,8 @@ async function renderReview(body) {
   if (s.dataset) {
     actions.append(button("Preview dataset", "primary", () => startPreview(s)));
     const copy = navigator.clipboard ? button("Copy dataset path", "secondary", () => navigator.clipboard.writeText(s.dataset).then(() => showError(), showError)) : null;
-    actions.append(el("div", {className: "row"}, make, copy || calibrate));
-  } else actions.append(...(cal ? [make, calibrate] : [calibrate, make]));
+    actions.append(el("div", {className: "row"}, make, copy || (own ? calibrate : null)));
+  } else actions.append(...(!own ? [make] : cal ? [make, calibrate] : [calibrate, make]));
   if (s.status === "queued") actions.append(button("Remove from queue", "secondary", () => post("/api/process/unqueue", {capture: s.id}).then(() => { status(); renderSheet(); }, showError)));
   const remove = [];
   if (s.dataset) remove.push(button("Delete dataset", "danger", () => { if (confirm("Delete the dataset? The recording stays and can be processed again."))
@@ -988,7 +1054,7 @@ async function renderReview(body) {
   out.push(actions);
   if (s.dataset) out.push(el("p", {className: "path", textContent: s.dataset}));
   if (busy && job.capture !== s.id) out.push(el("p", {className: "sub", textContent: `Another job is running (${job.capture}); new jobs wait in line.`}));
-  if (P) out.push(offsetInputs(P));
+  if (P && own) out.push(offsetInputs(P));
   body.replaceChildren(...out);
 }
 const ds = {positions: [], pos: -1, view: 0};

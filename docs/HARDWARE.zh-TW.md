@@ -326,6 +326,37 @@ tools/splatrig-ros live            # 只用 LiDAR 時加 --gopro none
 - `splatrig ros-pointcloud` 將 CustomMsg 轉為 PointCloud2 供 RViz2／Foxglove 使用
   （不含逐點時間）。
 
+### 其他錄製程式的掃描
+
+透過擷取來源（capture source），**Scans** 也能列出並處理其他錄製程式寫在同一資料夾的
+錄影，例如 SplatRig Capture 手機 app 的 capture bundle。SplatRig 不讀這些格式，由來源
+負責讀取，SplatRig 再呼叫它（`sources.py`，開頭也說明了來源要提供哪些功能）。
+
+- **設定**：來源的套件必須能在介面所用的 Python 中匯入。使用 `tools/splatrig-ros` 時，
+  把它的路徑寫進 `~/.config/splatrig/env` 的 `SPLATRIG_PYTHONPATH`。`SPLATRIG_SOURCES`
+  列出來源模組，以逗號分隔；沒有設定時，介面會嘗試 `splatrig_capture.console`，沒有安裝
+  就略過；來源匯入失敗時，介面啟動時會說明。
+- **清單**：這類錄影會帶有來源的標籤（例如 iPhone）、時長、走過的距離，以及來源提供的
+  說明，例如手機確認相機支架沒有移動的結果。
+- **校正**：每段錄影帶著自己的校正，由來源找出。介面目前的校正與相機位移不套用在這些
+  錄影上，也不會因它們而改變，所以不顯示 **Use as calibration** 與位移欄位。沒有校正、
+  屬於校正用旋轉、或沒有 MAX2 影片的錄影會被拒絕，並說明原因。
+- **資料集**：**Make 3DGS dataset** 在同一個佇列、同一個輸出位置執行來源的處理，步驟
+  由來源列出。手機 bundle 的第一步是從 USB 上的 MAX2 複製 `.360`。
+- **匯入**：能讀取裝置的來源會在 **Scans** 最上方加一列：
+  - 顯示裝置是否已連線，提供 **Import new scans**，複製時顯示進度；
+  - 完成後列出已匯入、原本就有，以及被拒絕的項目與原因；
+  - 錄製中不能匯入。
+- 已用測試中的替代來源檢查。也在瀏覽器中（1280 與 390 px 寬，頁面沒有錯誤）以
+  2026-12-04 的手機 bundle 實際操作一次，透過包住 SplatRig Capture 現有 `process` 的
+  暫時轉接層：
+  - 從 app Documents 資料夾的複本匯入，並經由手機的支架檢查找到對應的校正；
+  - 從頁面產生資料集：19 個位置共 152 張影像、469,915 個上色點，與同一 bundle 用指令
+    處理的結果相同；
+  - 因為 MAX2 已拔除，轉接層改讀本機的 `.360` 複本；第一次嘗試時，頁面正確回報找不到相機。
+
+  透過 USB 從 iPhone 匯入，以及 SplatRig Capture 之後提供的來源，都還沒有檢查。
+
 ## GLIM 串接
 
 GLIM 讀取含逐點時間欄位的 PointCloud2，不讀 Livox CustomMsg。

@@ -5,7 +5,8 @@
 # Positional parameters are cleared before sourcing: ROS setup scripts read them.
 # Desktop session variables pass through so `start` can open a browser.
 # Machine settings such as SPLATRIG_TORCH_PYTHON and SPLATRIG_COLMAP live outside the repository in
-# ${XDG_CONFIG_HOME:-~/.config}/splatrig/env.
+# ${XDG_CONFIG_HOME:-~/.config}/splatrig/env. SPLATRIG_PYTHONPATH adds import paths, for example a
+# capture source's package (see src/splatrig/sources.py); SPLATRIG_SOURCES names the sources.
 set -euo pipefail
 repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 config="${XDG_CONFIG_HOME:-$HOME/.config}/splatrig/env"
@@ -16,7 +17,9 @@ exec env -i HOME="$HOME" USER="${USER:-}" LANG="${LANG:-C.UTF-8}" TERM="${TERM:-
   XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-}" \
   SPLATRIG_REPO="$repo" LIVOX_WS="${LIVOX_WS:-$HOME/ws_livox}" \
   SPLATRIG_TORCH_PYTHON="${SPLATRIG_TORCH_PYTHON:-}" SPLATRIG_COLMAP="${SPLATRIG_COLMAP:-}" \
+  SPLATRIG_PYTHONPATH="${SPLATRIG_PYTHONPATH:-}" SPLATRIG_SOURCES="${SPLATRIG_SOURCES:-}" \
   bash -c 'args=("$@"); set --
            source /opt/ros/jazzy/setup.bash && source "$LIVOX_WS/install/setup.bash"
-           PYTHONPATH="$SPLATRIG_REPO/src:$PYTHONPATH" exec /usr/bin/python3 -m splatrig "${args[@]}"' \
+           PYTHONPATH="$SPLATRIG_REPO/src${SPLATRIG_PYTHONPATH:+:$SPLATRIG_PYTHONPATH}:$PYTHONPATH" \
+             exec /usr/bin/python3 -m splatrig "${args[@]}"' \
   splatrig-ros "$@"
