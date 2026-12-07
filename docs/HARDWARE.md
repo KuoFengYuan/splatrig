@@ -420,7 +420,8 @@ calls it (`sources.py`, which also describes what a source provides).
   the reason.
 - **Datasets:** **Make 3DGS dataset** runs the source's processing in the same queue
   and output root, with the steps the source names. A phone bundle's first step
-  copies the `.360` from the MAX2 on USB.
+  copies the `.360` from the MAX2 on USB, found by the file name the phone
+  recorded; the job stops if that video's gyro does not follow the scan.
 - **Import:** a source that can read a device adds a bar at the top of **Scans**.
   - It shows whether the device is connected, offers **Import new scans**, and
     shows progress while copying.
@@ -816,7 +817,12 @@ identity throughout, so the stored image orientation is fixed to the camera.
 
 `process-capture --calibration calibration.json` uses that rotation and re-runs
 the |ω| correlation on every capture for its own clock offset, falling back to
-the record-command time (and saying so) when the correlation is below 0.9.
+the record-command time (and saying so) when the correlation is below 0.9. A
+recording of the LiDAR's datagrams, such as a phone bundle, is refused instead:
+its video is known only by file name, which the MAX2 reuses after its card is
+formatted or swapped, so a weak fit may mean the wrong video. On 2026-12-07 the
+right videos of two phone scans gave 0.998 and 0.999; another scan's video gave
+0.40 and was refused in 10 s, with no dataset written.
 The camera offset comes from the same capture's accelerometers. On a rigid
 mount, the specific forces at two points differ by α×r + ω×(ω×r); gravity and the
 rig's own acceleration cancel. Both accelerometers are box-averaged over ±15 ms,
