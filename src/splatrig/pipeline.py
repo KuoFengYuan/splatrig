@@ -462,8 +462,12 @@ def process_capture(capture, output: Path, *, camera_offset=None,
             turned = [index for index, view in enumerate(steps["views"]["views"], 1)
                       if abs(view["pitch_deg"]) >= 60]
             try:
+                sphere = {"root": str(work / "session-panorama"), "cameras": {
+                    str(number): {"q_sphere_camera": list(T_rig_sphere.inverse().compose(
+                        camera.T_rig_camera).quaternion_wxyz), "params": list(camera.params)}
+                    for number, camera in data.cameras.items()}}
                 steps["masks"]["people"] = run_person_masks(work / "dataset", person_python,
-                                                            turned)
+                                                            turned, sphere=sphere)
             except ValueError as error:
                 steps["masks"] = static_masks(True)
                 steps["masks"]["people"] = {"masks": 0, "failed": str(error)}

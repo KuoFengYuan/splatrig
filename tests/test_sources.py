@@ -191,8 +191,21 @@ class LibraryAndJobTests(unittest.TestCase):
         self.assertEqual(scan["notes"], [["good", "Mount unchanged since calibration (0.8°)"]])
         self.assertEqual(scan["status"], "recorded")
         self.assertGreater(listing["storage"]["recordings_bytes"], 0)
+        self.assertEqual((scan["photos"], scan["quality"]), (None, []))
         self.library.rename("S1", "Corridor")
         self.assertEqual(self.library.list()["scans"][0]["name"], "Corridor")
+
+    def test_a_dataset_brings_notes_on_how_the_scan_was_walked(self):
+        output = self.root / "S1"
+        (output / "dataset").mkdir(parents=True)
+        (output / "process.json").write_text(json.dumps({"steps": {"keyframes": {
+            "selected": 13, "span_m": 0.96, "candidates": 553, "too_fast": 323}}}))
+        scan = self.library.list()["scans"][0]
+        self.assertEqual((scan["status"], scan["photos"]), ("dataset", 13))
+        self.assertEqual([level for level, _ in scan["quality"]], ["warn"] * 3)
+        self.assertIn("within 1.0 m", scan["quality"][0][1])
+        (output / "process.json").write_text("not JSON")
+        self.assertEqual(self.library.list()["scans"][0]["quality"], [])
 
     def test_deleting_and_restoring_a_source_scan(self):
         self.assertEqual(self.library.delete(["S1"]), ["S1"])

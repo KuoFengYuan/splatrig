@@ -98,8 +98,45 @@ def select_keyframes(media_times_ns, camera_start_ns: int, trajectory: Trajector
               "spacing_m": spacing_m, "spacing_deg": spacing_deg,
               "max_turn_dps": max_turn_dps, "window_s": window_s,
               "path_m": round(path, 3),
+              "span_m": round(max((math.dist(a.pose.translation[:2], b.pose.translation[:2])
+                                   for k, a in enumerate(chosen) for b in chosen[k + 1:]),
+                                  default=0.0), 3),
               "selected_turn_dps": {"median": round(rates[len(rates) // 2], 2),
                                     "max": round(rates[-1], 2)} if rates else None,
               "limits": ["blur predicted from trajectory rotation only; "
                          "exposure time, defocus and rolling shutter are not measured"]}
     return {"frames": [c.index for c in chosen], "report": report}
+
+
+# What a scan needs before its dataset is worth training on; see quality_notes.
+MIN_SPAN_M = 2.0
+MIN_POSITIONS = 30
+MAX_TOO_FAST_SHARE = 0.4
+
+
+def quality_notes(report: dict) -> list:
+    """[level, text] notes on how a scan was walked, from select_keyframes' report.
+
+    Gaussian splatting reconstructs what was seen from different places. A scan
+    whose photo positions lie close together, or has few of them, trains to
+    blurred surfaces and floaters away from those positions; the phone scan of
+    2026-12-07 had 13 positions within 1 m, with 58% of the video turning too fast.
+    Reports written before span_m was recorded get no note about the span.
+    """
+    notes = []
+    selected, span = report.get("selected"), report.get("span_m")
+    candidates, too_fast = report.get("candidates"), report.get("too_fast")
+    if span is not None and selected and span < MIN_SPAN_M:
+        notes.append(["warn", f"All {selected} photo positions lie within {span:.1f} m of each "
+                              "other. Walk through the space next time: what is seen from one "
+                              "spot only comes out blurred or with floating specks."])
+    if selected is not None and selected < MIN_POSITIONS:
+        notes.append(["warn", f"Only {selected} photo positions. Scan for a minute or more, "
+                              "moving slowly, so each surface is seen from several places."])
+    if candidates and too_fast is not None and too_fast / candidates >= MAX_TOO_FAST_SHARE:
+        notes.append(["warn", f"{round(100 * too_fast / candidates)}% of the video was turning "
+                              f"faster than {report.get('max_turn_dps', 30):.0f}°/s and was "
+                              "skipped. Turn the rig more slowly."])
+    elif too_fast:
+        notes.append(["", f"{too_fast} video frames were turning too fast and were skipped"])
+    return notes

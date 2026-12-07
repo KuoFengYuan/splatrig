@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Dataset quality steps: keyframe choice, near-point removal and operator masks."""
+import json
 import math
 from pathlib import Path
 import shutil
@@ -9,7 +10,7 @@ import unittest
 
 from splatrig.demo import png_bytes
 from splatrig.geometry import Pose, Trajectory
-from splatrig.keyframes import rotation_deg, select_keyframes, turn_rate_dps
+from splatrig.keyframes import quality_notes, rotation_deg, select_keyframes, turn_rate_dps
 from splatrig.max2 import extract, select_expression
 from splatrig.panorama import View, load_views, pinhole_params
 from splatrig.pipeline import build_session, lidar_sphere
@@ -69,6 +70,9 @@ class KeyframeTests(unittest.TestCase):
         turned = [p for p in poses if rotation_deg(p.quaternion_wxyz, yaw(120)) < 1e-6]
         self.assertTrue(turned and abs(turned[0].translation[0] - 1.0) < 0.05)
         self.assertAlmostEqual(report["path_m"], 2.0, places=2)
+        # The chosen positions reach from the start to within one spacing of the end.
+        self.assertGreater(report["span_m"], 1.6)
+        self.assertLessEqual(report["span_m"], 2.0)
         self.assertEqual(len(result["frames"]), report["selected"])
         self.assertEqual(result["frames"], sorted(result["frames"]))
 
@@ -76,8 +80,28 @@ class KeyframeTests(unittest.TestCase):
         path = trajectory([(i * 0.1, 1.0, 0.0) for i in range(31)])
         result = select_keyframes([round(i * 1e9 / 30) for i in range(90)], T0, path)
         self.assertEqual(result["report"]["selected"], 1)
+        self.assertEqual(result["report"]["span_m"], 0.0)
         with self.assertRaises(ValueError):
             select_keyframes([0], T0, path, spacing_m=0)
+
+    def test_notes_on_how_a_scan_was_walked(self):
+        # The phone scan of 2026-12-07: 13 positions within a metre, mostly turning.
+        notes = quality_notes({"selected": 13, "span_m": 0.96, "candidates": 553,
+                               "too_fast": 323, "max_turn_dps": 30.0})
+        self.assertEqual([level for level, _ in notes], ["warn", "warn", "warn"])
+        self.assertIn("All 13 photo positions lie within 1.0 m", notes[0][1])
+        self.assertIn("Only 13 photo positions", notes[1][1])
+        self.assertIn("58% of the video was turning faster than 30°/s", notes[2][1])
+        # A scan that was walked: a remark on the skipped frames at most.
+        walked = {"selected": 120, "span_m": 9.4, "candidates": 3000, "too_fast": 50}
+        self.assertEqual(quality_notes(walked),
+                         [["", "50 video frames were turning too fast and were skipped"]])
+        self.assertEqual(quality_notes({**walked, "too_fast": 0}), [])
+        # A report from before span_m was recorded says nothing about the span.
+        old = quality_notes({"selected": 19, "candidates": 595, "too_fast": 217})
+        self.assertEqual(len(old), 2)
+        self.assertIn("Only 19", old[0][1])
+        self.assertEqual(quality_notes({}), [])
 
 
 class NearPointTests(unittest.TestCase):
@@ -319,6 +343,34 @@ class RigMaskTests(unittest.TestCase):
 
 
 class PersonMaskRunnerTests(unittest.TestCase):
+    def test_wide_views_cover_the_sphere_and_match_the_dataset_view_rotations(self):
+        from splatrig.geometry import rotate
+        from splatrig.panorama import View
+        from splatrig.personmask import (SPHERE_FOV_DEG, SPHERE_VIEWS, quaternion_matrix,
+                                         view_matrix)
+
+        def apply(matrix, v):
+            return tuple(sum(matrix[i][j] * v[j] for j in range(3)) for i in range(3))
+        for yaw, pitch in SPHERE_VIEWS + ((40.0, 0.0), (-140.0, 0.0), (180.0, 40.0)):
+            q = View("view", yaw, pitch).rotation()
+            for v in ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0), (0.3, -0.5, 0.8)):
+                for matrix in (view_matrix(yaw, pitch), quaternion_matrix(q)):
+                    for a, b in zip(apply(matrix, v), rotate(q, v)):
+                        self.assertAlmostEqual(a, b, places=12)
+        # Every direction from 60 degrees below the horizon to 30 above, the lens seam
+        # (yaw +-90) included, lies well inside one of the wide views.
+        views = [view_matrix(yaw, pitch) for yaw, pitch in SPHERE_VIEWS]
+        edge = math.tan(math.radians(SPHERE_FOV_DEG / 2 - 5))  # 5 degrees inside the border
+
+        def inside(matrix, ray):  # the ray in the view's frame: the transpose applied
+            x, y, z = (sum(matrix[j][i] * ray[j] for j in range(3)) for i in range(3))
+            return z > 0 and abs(x) <= edge * z and abs(y) <= edge * z
+        for azimuth in range(0, 360, 5):
+            for elevation in range(-60, 31, 5):
+                a, e = math.radians(azimuth), math.radians(elevation)
+                ray = (math.cos(e) * math.sin(a), -math.sin(e), math.cos(e) * math.cos(a))
+                self.assertTrue(any(inside(view, ray) for view in views), (azimuth, elevation))
+
     def test_helper_contract_and_failures(self):
         import sys
         from splatrig.personmask import run
@@ -334,6 +386,11 @@ class PersonMaskRunnerTests(unittest.TestCase):
                                           "--dilate", "4",
                                           "--operator-share", "0.25", "--segmenter", "auto",
                                           "--rotate-cameras", "5"])
+        sphere = {"root": "/work/session-panorama", "cameras": {
+            "2": {"q_sphere_camera": [0.94, 0.0, 0.342, 0.0], "params": [953.4, 953.4, 800, 800]}}}
+        report = run(Path("/data/set"), command=[sys.executable, "-c", script], sphere=sphere)
+        self.assertEqual(report["args"][-2], "--sphere")
+        self.assertEqual(json.loads(report["args"][-1]), sphere)
         failing = [sys.executable, "-c", "import sys; sys.stderr.write('No module named torch\\n'); sys.exit(1)"]
         with self.assertRaisesRegex(ValueError, "No module named torch"):
             run(Path("/data/set"), command=failing)

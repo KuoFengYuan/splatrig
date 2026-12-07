@@ -422,6 +422,17 @@ calls it (`sources.py`, which also describes what a source provides).
   and output root, with the steps the source names. A phone bundle's first step
   copies the `.360` from the MAX2 on USB, found by the file name the phone
   recorded; the job stops if that video's gyro does not follow the scan.
+- **How the scan was walked:** once a dataset exists, the scan's page and the
+  finished job say when it will train poorly, from the frame selection in
+  `process.json` (`quality_notes` in `keyframes.py`):
+  - the photo positions lie within 2 m of each other (`span_m`, the largest
+    distance between two of them);
+  - there are fewer than 30 positions;
+  - 40% or more of the video turned faster than the 30°/s limit.
+
+  The phone scan of 2026-12-07 had 13 positions within 1 m and 58% of its video
+  too fast. Trained in LichtFeld, it showed floaters and smeared surfaces away
+  from those positions.
 - **Import:** a source that can read a device adds a bar at the top of **Scans**.
   - It shows whether the device is connected, offers **Import new scans**, and
     shows progress while copying.
@@ -619,6 +630,27 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
       - The PyPI package named `sam2` is a third-party upload; install from the
         GitHub repository instead.
       - Without SAM, the operator's place is ignored as described above.
+    - **Across the lens seam.** The `lens` views stay at least 8° from the MAX2's
+      seam, so a person standing in that direction is cut off at a view's edge. People
+      are therefore also looked for in eight wide views (110°, 1024 px) cut from each
+      panorama: six around looking 15° down and two looking up across the seam. They
+      cover every direction, and what they find is carried into the dataset's views
+      of that panorama (`masks.people.sphere` in the report).
+      - Only a person the view shows part of is carried into it, one reaching the
+        image's border. A carried person must score 0.5 and fill 1% of the wide view.
+      - Carried people count towards the operator's usual place.
+      - On the phone scan of 2026-12-07 (13 panoramas) the operator stood at the
+        seam. One front-right photo showed only a hand, which was not detected and
+        trained into the scene; the wide view across the seam found the whole person
+        at 0.99.
+        - With the wide views 39 of the 104 photos gained mask, 5.9% of all pixels
+          against 4.7%. The gain includes that hand and the operator's jacket in
+          all 13 back photos, where 1.5% of the pixels were masked before and 8% are now.
+        - Without the two limits, a figurine, a printed box and a charm on the desk
+          were taken for people in three photos.
+        - Where the jacket is absent, the usual place now masks about 6% of some
+          back photos: floor that other views see.
+        - Masks took 22 s against 12 s.
     - The ground behind the operator is never photographed, so a trained model
       shows a smear there whatever the masks do. Turn the rig around or walk loops so
       other positions see it.

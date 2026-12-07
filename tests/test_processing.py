@@ -146,7 +146,10 @@ class ProcessorTests(unittest.TestCase):
         self.assertEqual(job["result"], {
             "dataset": str(self.root / "capture-scan" / "dataset"), "images": 45,
             "points": 22973, "keyframes": 9, "too_fast": 128, "masks": 45, "people": False,
-            "mask_note": "set SPLATRIG_TORCH_PYTHON", "provisional": True})
+            "mask_note": "set SPLATRIG_TORCH_PYTHON", "provisional": True,
+            "quality": job["result"]["quality"]})
+        self.assertEqual([level for level, _ in job["result"]["quality"]], ["warn", ""])
+        self.assertIn("Only 9 photo positions", job["result"]["quality"][0][1])
         self.assertEqual(self.jobs.calls[-1], ("dataset", "capture-scan", "capture-scan",
                                                "calibration.json", (0.0, 0.0, 0.083)))
         self.assertEqual(self.mounts[-1], (calibration, (0.0, 0.0, 0.083)))

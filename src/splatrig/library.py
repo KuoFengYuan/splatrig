@@ -19,6 +19,7 @@ import re
 import shutil
 import time
 
+from .keyframes import quality_notes
 from .sources import find
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -166,6 +167,13 @@ class Library:
                   "failed" if meta.get("last_error") else
                   "dataset" if datasets else
                   "calibration" if calibrations else "recorded")
+        walk = {}  # how the newest dataset's scan was walked
+        if datasets:
+            try:
+                walk = json.loads((datasets[-1] / "process.json").read_text(encoding="utf-8")) \
+                    .get("steps", {}).get("keyframes", {})
+            except (OSError, ValueError, AttributeError):
+                walk = {}
         tags = [source.LABEL] if source is not None else []
         if described.get("purpose") == "calibration":
             tags.append("calibration scan")
@@ -193,6 +201,7 @@ class Library:
                 if described.get("calibration") else None,
                 "source_calibration_problem": described.get("calibration_problem"),
                 "distance_m": described.get("distance_m"),
+                "photos": walk.get("selected"), "quality": quality_notes(walk),
                 "notes": [list(note) for note in described.get("notes") or []]}
 
     def list(self, sort="newest", filter="all", query="", **context) -> dict:
