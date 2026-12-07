@@ -86,6 +86,30 @@ class StandIn:
         return {"imported": ["S2"], "already": ["S1"], "failed": []}
 
 
+class Choosing(StandIn):
+    """A source that lists the scans on its device, so the operator can choose."""
+
+    ON_PHONE = {"S2": STARTED + 60, "S3": STARTED + 120}
+
+    def available(self, captures):
+        return [{"scan": name, "started": started, "duration_s": 24.5, "bytes": 2000,
+                 "video": ["GS010088.360"], "purpose": "scan", "deleted": False}
+                for name, started in self.ON_PHONE.items() if not (captures / name).exists()]
+
+    def import_new(self, captures, progress, scans=None):
+        report = {"imported": [], "already": [], "failed": []}
+        for name in list(self.ON_PHONE) if scans is None else scans:
+            if name not in self.ON_PHONE:
+                report["failed"].append({"scan": name, "error": "not on the iPhone"})
+            elif (captures / name).exists():
+                report["already"].append(name)
+            else:
+                bundle(captures, name)
+                report["imported"].append(name)
+        self.imported.extend(report["imported"])
+        return report
+
+
 def wait(predicate, seconds=5):
     deadline = time.monotonic() + seconds
     while not predicate() and time.monotonic() < deadline:
@@ -267,6 +291,37 @@ class ImportTests(unittest.TestCase):
         wait(lambda: not self.imports.busy())
         self.assertIn("connect it with USB", self.imports.jobs_status()["iPhone"]["error"])
 
+    def test_only_the_chosen_scans_are_imported(self):
+        source = Choosing()
+        imports = Imports([source], self.captures)
+        self.assertTrue(imports.status()[0]["choose"])
+        self.assertEqual([s["scan"] for s in imports.available("iPhone")], ["S3", "S2"])
+        imports.start("iPhone", ["S3", "S3"])
+        wait(lambda: not imports.busy())
+        self.assertEqual(imports.jobs_status()["iPhone"]["result"]["imported"], ["S3"])
+        self.assertEqual(source.imported, ["S3"])
+        self.assertFalse((self.captures / "S2").exists())
+        self.assertEqual([s["scan"] for s in imports.available("iPhone")], ["S2"])
+
+    def test_a_choice_needs_a_source_that_lists_its_scans(self):
+        self.assertFalse(self.imports.status()[0]["choose"])
+        with self.assertRaisesRegex(ValueError, "cannot be chosen"):
+            self.imports.available("iPhone")
+        with self.assertRaisesRegex(ValueError, "cannot be chosen"):
+            self.imports.start("iPhone", ["S2"])
+        imports = Imports([Choosing()], self.captures)
+        with self.assertRaisesRegex(ValueError, "at least one"):
+            imports.start("iPhone", [])
+        with self.assertRaisesRegex(ValueError, "list of scan ids"):
+            imports.start("iPhone", "S2")
+        self.assertFalse(imports.busy())
+
+    def test_a_device_that_cannot_be_listed_is_reported(self):
+        source = Choosing()
+        source.available = mock.Mock(side_effect=RuntimeError("usbmuxd went away"))
+        with self.assertRaisesRegex(ValueError, "RuntimeError: usbmuxd went away"):
+            Imports([source], self.captures).available("iPhone")
+
 
 class EndpointTests(unittest.TestCase):
     def setUp(self):
@@ -323,6 +378,20 @@ class EndpointTests(unittest.TestCase):
         code, body = self.call("/api/process/calibrate", {"capture": "S2"})
         self.assertEqual(code, 409)
         self.assertIn("bring their calibration", body["error"])
+
+    def test_choose_the_scans_to_import(self):
+        chooser = self.imports.sources["iPhone"] = Choosing()
+        self.assertTrue(self.call("/api/imports")[1]["sources"][0]["choose"])
+        code, body = self.call("/api/imports/available", {"label": "iPhone"})
+        self.assertEqual((code, [s["scan"] for s in body["scans"]]), (200, ["S3", "S2"]))
+        code, body = self.call("/api/imports/start", {"label": "iPhone", "scans": ["S3"]})
+        self.assertEqual(code, 200)
+        wait(lambda: not self.imports.busy())
+        self.assertEqual(chooser.imported, ["S3"])
+        code, listing = self.call("/api/scans")
+        self.assertEqual(sorted(s["id"] for s in listing["scans"]), ["S1", "S3"])
+        self.assertEqual(self.call("/api/imports/start", {"label": "iPhone", "scans": []})[0], 409)
+        self.assertEqual(self.call("/api/imports/available", {"label": "Android"})[0], 409)
 
     def test_no_import_while_recording(self):
         self.recorder.process = types.SimpleNamespace(poll=lambda: None)

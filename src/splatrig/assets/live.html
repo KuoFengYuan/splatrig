@@ -148,10 +148,19 @@ details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid
 .imports { display: grid; gap: 8px; margin-bottom: 10px; }
 .import { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, .05);
   border: 1px solid var(--line); }
-.import-head { display: flex; align-items: center; gap: 10px; }
-.import-head > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.import-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.import-head > div { flex: 1 1 160px; min-width: 0; display: grid; gap: 2px; }
 .import-head small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .import .progress, .import .notes { margin: 0; }
+.import-head .small { flex: none; }
+.pick { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 280px; overflow-y: auto; }
+.pick label { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px;
+  background: rgba(255, 255, 255, .05); cursor: pointer; }
+.pick label > div { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pick small { color: var(--muted); font-size: 12px; }
+.pick input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.pick-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.import > .sub { margin: 0; color: var(--muted); font-size: 13px; }
 .empty b { color: var(--text); }
 .row-link { background: none; border: 0; color: var(--accent); padding: 8px 0; font-size: 13px; text-align: left; }
 .danger { min-height: 42px; border-radius: 12px; font-weight: 600; background: rgba(255, 69, 58, .14); color: #ff8a80;
@@ -815,7 +824,7 @@ function openSheet(mode) { sheetMode = mode; $("sheet").hidden = false; $("t-cap
 function closeSheet() { sheetMode = null; $("sheet").hidden = true; $("t-captures").setAttribute("aria-pressed", "false"); canvas.focus(); }
 $("sheet-close").addEventListener("click", closeSheet);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("sheet").hidden) closeSheet(); });
-$("t-captures").addEventListener("click", () => { if (sheetMode === "library") closeSheet(); else { selecting = false; selected.clear(); openSheet("library"); } });
+$("t-captures").addEventListener("click", () => { if (sheetMode === "library") closeSheet(); else { selecting = false; selected.clear(); importPick = null; openSheet("library"); } });
 
 const fact = (value, label) => el("div", {className: "fact"}, el("b", {textContent: value}), el("span", {textContent: label}));
 function offsetInputs(P) {
@@ -857,30 +866,76 @@ function saveCover(id) { // a snapshot of the live map, taken right after drawin
     post("/api/scans/cover", {id, jpeg: c.toDataURL("image/jpeg", 0.8).split(",")[1]}).catch(() => {}); } catch (e) { /* no cover */ }
 }
 // Scans from other recorders (a phone app) are brought in here; the bar shows each
-// source's device and its import, and updates in place while one runs.
-let importSources = [], importSeen = "";
+// source's device and its import, and updates in place while one runs. A source that
+// can list the scans on its device lets the operator choose which to bring in.
+let importSources = [], importSeen = "", importPick = null; // importPick: {label, scans, error, chosen}
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+function redrawImports() { const bar = $("import-bar"); if (bar) bar.replaceWith(importBar(S && S.imports)); }
+function startImport(label, scans) {
+  return post("/api/imports/start", scans ? {label, scans} : {label})
+    .then(() => { importPick = null; showError(); status(); renderSheet(); }, showError);
+}
+function chooseImports(label) { // reading the device takes a moment, so only on request
+  const pick = importPick = {label, scans: null, error: "", chosen: new Set()};
+  redrawImports();
+  post("/api/imports/available", {label}).then((r) => { pick.scans = r.scans; },
+    (e) => { pick.error = String(e.message || e); }).finally(() => { if (importPick === pick) redrawImports(); });
+}
+function importPicker(src) {
+  const pick = importPick;
+  if (pick.error) return [el("ul", {className: "notes"}, el("li", {className: "bad", textContent: pick.error}))];
+  if (!pick.scans) return [el("p", {className: "sub", textContent: `Reading the scans on the ${src.label}…`})];
+  if (!pick.scans.length) return [el("p", {className: "sub", textContent: `Every scan on the ${src.label} is already here`})];
+  const go = el("button", {type: "button", className: "primary small"});
+  const every = el("button", {type: "button", className: "secondary small"});
+  const boxes = [], list = el("ul", {className: "pick", ariaLabel: `Scans on the ${src.label}`});
+  const sync = () => { const n = pick.chosen.size; go.disabled = !n;
+    go.textContent = n ? `Import ${plural(n, "scan")}` : "Choose scans to import";
+    every.textContent = n === pick.scans.length ? "Clear" : "Select all"; };
+  for (const s of pick.scans) {
+    const box = el("input", {type: "checkbox", checked: pick.chosen.has(s.scan)});
+    box.addEventListener("change", () => { if (box.checked) pick.chosen.add(s.scan); else pick.chosen.delete(s.scan); sync(); });
+    boxes.push([box, s.scan]);
+    const facts = [s.started ? fmtDate(s.started) : s.scan, s.duration_s != null ? fmtClock(s.duration_s) : "",
+      s.bytes != null ? fmtBytes(s.bytes) : ""].filter(Boolean).join(" · ");
+    list.append(el("li", {}, el("label", {}, box, el("div", {}, el("span", {textContent: facts}),
+      s.purpose === "calibration" ? tag("calibration scan") : null,
+      (s.video || []).length ? null : tag("LiDAR only"), s.deleted ? tag("deleted here") : null))));
+  }
+  every.addEventListener("click", () => { const on = pick.chosen.size !== pick.scans.length;
+    for (const [box, id] of boxes) { box.checked = on; if (on) pick.chosen.add(id); else pick.chosen.delete(id); } sync(); });
+  go.addEventListener("click", () => { go.disabled = true; startImport(src.label, [...pick.chosen]).finally(sync); });
+  sync();
+  return [list, el("div", {className: "pick-actions"}, every, go)];
+}
 function importBar(jobs) {
   if (!importSources.length) return null;
   const box = el("div", {className: "imports", id: "import-bar"});
   for (const src of importSources) {
     const job = (jobs && jobs[src.label]) || src.job, running = !!(job && !job.finished_ns), p = job && job.progress;
+    const picking = !running && src.connected && src.choose && importPick && importPick.label === src.label;
     const head = el("div", {className: "import-head"}, el("div", {},
       el("b", {textContent: running ? `Importing from the ${src.label}` : `Scans on the ${src.label}`}),
       el("small", {textContent: running ? (p && p.count ? `Scan ${p.index} of ${p.count} · ${fmtBytes(p.bytes)} of ${fmtBytes(p.total)}`
         : "Looking for new scans…") : src.message || ""})));
-    if (!running) {
+    if (!running && src.connected && src.choose) {
+      const choose = el("button", {type: "button", className: "secondary small", textContent: picking ? "Cancel" : "Choose scans"});
+      choose.addEventListener("click", () => { if (picking) { importPick = null; redrawImports(); } else chooseImports(src.label); });
+      head.append(choose);
+      if (!picking) { const all = el("button", {type: "button", className: "primary small", textContent: "Import all new"});
+        all.addEventListener("click", () => startImport(src.label)); head.append(all); }
+    } else if (!running) {
       const go = el("button", {type: "button", className: (src.connected ? "primary" : "secondary") + " small",
         textContent: src.connected ? "Import new scans" : "Check again"});
-      go.addEventListener("click", () => src.connected
-        ? post("/api/imports/start", {label: src.label}).then(() => { showError(); status(); renderSheet(); }, showError) : renderSheet());
+      go.addEventListener("click", () => src.connected ? startImport(src.label) : renderSheet());
       head.append(go);
     }
     const parts = [head];
+    if (picking) parts.push(...importPicker(src));
     if (running && p && p.total) parts.push(el("div", {className: "progress", role: "progressbar", ariaLabel: "Import progress",
       ariaValuemin: "0", ariaValuemax: "100", ariaValuenow: String(Math.round(100 * p.bytes / p.total))},
       el("div", {style: `width:${Math.round(100 * p.bytes / p.total)}%`})));
-    if (!running && job) {
+    if (!running && job && !picking) {
       const r = job.result || {}, notes = [];
       if (job.error) notes.push(["bad", job.error]);
       else {

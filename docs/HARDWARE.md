@@ -424,6 +424,12 @@ calls it (`sources.py`, which also describes what a source provides).
 - **Import:** a source that can read a device adds a bar at the top of **Scans**.
   - It shows whether the device is connected, offers **Import new scans**, and
     shows progress while copying.
+  - A source that can list the device's scans offers **Choose scans** and
+    **Import all new** instead. **Choose scans** lists the scans not yet here, with
+    date, duration, size and a tag for a calibration scan, a scan without video or
+    one deleted here; only the ticked ones are copied.
+  - **Import all new** skips scans deleted in the console; choosing one brings it
+    back.
   - When done, it lists what was imported, what was already here and what was
     refused, with the reason.
   - Imports are refused while recording.
@@ -437,8 +443,15 @@ calls it (`sources.py`, which also describes what a source provides).
   - the adapter read the `.360` from a local copy, because the MAX2 had been
     unplugged; the page reported the missing camera on the first attempt.
 
-  Importing from an iPhone over USB, and the source that SplatRig Capture will
-  provide, are not yet checked.
+- Checked on 2026-12-07 with an iPhone on USB, through the same adapter:
+  - importing all new scans copied 16 bundles (868 MB) in about 30 s, none
+    refused, and kept the phone's calibration;
+  - **Choose scans** listed the 16 and copied only the two that were ticked;
+  - the dataset of that day's scan was made from the page, with the `.360` copied
+    off the MAX2 on USB: 104 images from 13 positions, 266,957 points, all 104
+    photo poses refined (0.90 px), in 87 s.
+
+  The source that SplatRig Capture will provide is not yet checked.
 
 ## GLIM bridge
 

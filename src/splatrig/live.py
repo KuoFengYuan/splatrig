@@ -549,12 +549,19 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                 except (ValueError, OSError) as error:
                     self.send_json(409, {"error": str(error)})
                 return
+            if self.route() == "/api/imports/available" and imports is not None:
+                try:  # asks the device, so only when the operator chooses
+                    self.send_json(200, {"scans": imports.available(self.body().get("label"))})
+                except (ValueError, OSError) as error:
+                    self.send_json(409, {"error": str(error)})
+                return
             if self.route() == "/api/imports/start" and imports is not None:
                 try:
-                    data = self.body()
+                    data = self.body(65536)  # room for a long list of chosen scans
                     if recorder.process:
                         raise ValueError("Stop recording before importing")
-                    self.send_json(200, {"sources": imports.start(data.get("label"))})
+                    self.send_json(200, {"sources": imports.start(data.get("label"),
+                                                                  data.get("scans"))})
                 except (ValueError, OSError) as error:
                     self.send_json(409, {"error": str(error)})
                 return

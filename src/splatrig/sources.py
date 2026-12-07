@@ -25,8 +25,15 @@ A source module provides:
 and, to bring captures in from a device:
 
 - import_status() -> dict with connected (bool) and message (text).
-- import_new(captures, progress) -> dict with imported, already and failed lists;
-  progress is called with a dict holding scan, index, count, bytes and total.
+- import_new(captures, progress, scans=None) -> dict with imported, already and
+  failed lists; progress is called with a dict holding scan, index, count, bytes
+  and total. Without scans it copies every capture not yet here, except those
+  deleted in the console; with scans, ids from available(), only those.
+- available(captures) -> list (optional; without it the operator cannot choose):
+  the captures on the device that are not in the captures folder, each a dict
+  with scan (the id import_new takes), started (Unix seconds), duration_s (or
+  None), bytes, video (the .360 file names), purpose ("scan" or "calibration")
+  and deleted (True when it was deleted in the console).
 
 Sources are named in SPLATRIG_SOURCES, separated by commas. Without it the
 console tries splatrig_capture.console and carries on when it is not installed.
@@ -108,17 +115,44 @@ class Imports:
                 self.devices[label] = checked
             with self.lock:
                 job = dict(self.jobs[label]) if label in self.jobs else None
-            result.append({"label": label, **checked[1], "job": job})
+            result.append({"label": label, **checked[1],
+                           "choose": hasattr(source, "available"), "job": job})
         return result
 
     def busy(self) -> bool:
         with self.lock:
             return any(job["finished_ns"] is None for job in self.jobs.values())
 
-    def start(self, label) -> list:
+    def _source(self, label):
         source = self.sources.get(label)
         if source is None:
             raise ValueError("Nothing to import from")
+        return source
+
+    def available(self, label) -> list:
+        """The captures on a source's device not yet here, newest first."""
+        source = self._source(label)
+        if not hasattr(source, "available"):
+            raise ValueError(f"Scans on the {label} cannot be chosen; import all new scans")
+        try:
+            scans = [dict(scan) for scan in source.available(self.captures)]
+        except (ValueError, OSError):
+            raise
+        except Exception as error:  # a device problem is reported, never raised into the server
+            raise ValueError(f"{type(error).__name__}: {error}") from error
+        return sorted(scans, key=lambda scan: scan.get("started") or 0, reverse=True)
+
+    def start(self, label, scans=None) -> list:
+        """Import every new capture, or only the chosen ids when scans is given."""
+        source = self._source(label)
+        if scans is not None:
+            if not hasattr(source, "available"):
+                raise ValueError(f"Scans on the {label} cannot be chosen; import all new scans")
+            if not isinstance(scans, list) or not all(isinstance(s, str) for s in scans):
+                raise ValueError("Scans must be a list of scan ids")
+            scans = list(dict.fromkeys(scans))
+            if not scans:
+                raise ValueError("Choose at least one scan to import")
         with self.lock:
             job = self.jobs.get(label)
             if job is not None and job["finished_ns"] is None:
@@ -126,16 +160,18 @@ class Imports:
             job = {"started_ns": time.time_ns(), "finished_ns": None, "progress": None,
                    "result": None, "error": None}
             self.jobs[label] = job
-        threading.Thread(target=self._run, args=(source, job), daemon=True).start()
+        threading.Thread(target=self._run, args=(source, job, scans), daemon=True).start()
         return self.status()
 
-    def _run(self, source, job):
+    def _run(self, source, job, scans=None):
         def progress(value):
             with self.lock:
                 job["progress"] = dict(value)
         result = error = None
         try:
-            result = source.import_new(self.captures, progress)
+            # A source that cannot list its captures is never handed a choice.
+            result = source.import_new(self.captures, progress) if scans is None else \
+                source.import_new(self.captures, progress, scans=scans)
         except Exception as failure:  # reported in the console, never raised into the server
             error = str(failure) if isinstance(failure, (ValueError, OSError)) else \
                 f"{type(failure).__name__}: {failure}"
