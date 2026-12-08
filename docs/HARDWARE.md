@@ -582,8 +582,13 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
       is offset in time by more than 0.6 ms, where the sensor's 15.2 ms readout
       would give 3 ms between a level view and one looking 40° up. The camera
       evidently corrects it before writing the recording.
-    - Not checked: a training run on the denser set, turn rates above 66°/s, and
-      exposures longer than 1/800 s. The spacing was halved from 0.3 m / 20° after a 31 s desk
+    - Trained as above, once each, every 7th image of its own set held out:
+      PSNR 30.05, SSIM 0.941, LPIPS 0.196 for the 19 positions and 30.90, 0.946,
+      0.206 for the 35. The held-out images differ between the two, and the
+      larger set had the same 7,000 iterations for nearly twice the images, so
+      this shows no harm from the faster frames and no clear gain either.
+    - Not checked: turn rates above 66°/s, exposures longer than 1/800 s, and a
+      comparison on test views common to both selections. The spacing was halved from 0.3 m / 20° after a 31 s desk
   capture gave only 11 frames (55 images), too few for training. The frame filter now runs before the cubemap conversion,
   so skipped frames are only decoded; the output images are byte-identical to the
   previous order.
@@ -632,8 +637,16 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
       10.4 mm against the LiDAR poses where it was 11.8 mm. The earlier run also
       predates the wider person masks, so this pair differs in more than the
       spacing.
-    - Not checked: a training run with and without it, and views that cross the
-      seam (they keep the midpoint).
+    - Trained on the two datasets of 2026-12-07 (same 328 images and masks, only
+      the poses differ): LichtFeld at `db1fa62f2`, 7,000 iterations,
+      `--mask-mode ignore`, every 7th image held out, each run twice.
+
+      | | PSNR | SSIM | LPIPS |
+      |---|---|---|---|
+      | One centre | 28.68, 28.68 | 0.943 | 0.225 |
+      | One per lens | 30.00, 29.94 | 0.952 | 0.215 |
+
+    - Not checked: views that cross the seam (they keep the midpoint).
   - On the 2026-11-16 desk scan, 26 frames gave 208 images instead of 135. The run
     took 155 s and 4.5 GB of memory, and the dataset is 634 MB.
   - LichtFeld, 30k iterations, 1M Gaussians, `--mask-mode ignore`, every 8th image
