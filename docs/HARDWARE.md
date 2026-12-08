@@ -596,28 +596,39 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     as the spacing does. On the console capture of 2026-12-03 11:58 (28 s, 5.5 m
     walked), half the spacing alone gives 52 positions against 35, and
     `--spacing 0.075 --spacing-deg 5 --window 0.25` gives 68.
-    - Compared on the same held-out views: the 68 positions were processed once
-      (544 of 544 views registered, 0.97 px). One dataset keeps every other
-      position, the other all of them, with the same poses and the same 39 held-out
-      views. Two runs at 7,000 iterations, one at 14,000:
+    - Compared on the same held-out views, for the two console captures of
+      2026-12-03: the dense positions were processed once (all views registered,
+      0.97 and 1.01 px). One dataset keeps every other position, the other all of
+      them, with the same poses and the same held-out views. Two runs at 7,000
+      iterations, one at 14,000:
 
-      | | 34 positions | 68 positions |
-      |---|---|---|
-      | PSNR, 7,000 iterations | 30.86, 30.88 | 31.32, 31.36 |
-      | LPIPS, 7,000 iterations | 0.205, 0.205 | 0.214, 0.214 |
-      | PSNR, 14,000 iterations | 31.01 | 31.59 |
-      | LPIPS, 14,000 iterations | 0.193 | 0.208 |
+      | | 11:58, 34 positions | 11:58, 68 | 13:17, 39 positions | 13:17, 78 |
+      |---|---|---|---|---|
+      | Held-out views | 39 | 39 | 45 | 45 |
+      | PSNR, 7,000 iterations | 30.86, 30.88 | 31.32, 31.36 | 30.92, 30.94 | 31.17, 31.19 |
+      | LPIPS, 7,000 iterations | 0.205 | 0.214 | 0.215 | 0.223 |
+      | PSNR, 14,000 iterations | 31.01 | 31.59 | 31.16 | 31.42 |
+      | LPIPS, 14,000 iterations | 0.193 | 0.208 | 0.204 | 0.218 |
+      | Render edges with no photo edge | 0.68% | 0.32% | 0.48% | 0.22% |
+      | Processing | 199 s | 371 s | 202 s | 439 s |
 
-    - At 7,000 iterations 29 of the 39 views scored higher and the ten lowest rose
-      from 27.2 to 28.2 on average. Strong edges in the render with no edge in the
-      photo within 3 px fell from 0.68% to 0.32% of the render's strong edges.
-    - Seen in the renders: dark specks over a desk, a wall and a ceiling light are
-      gone with 68 positions, and cloudy patches on monitor screens are fainter. A
-      chair next to the rig is drawn with its armrest several times in both.
-    - LPIPS is higher with 68 positions at either iteration count: the renders are
-      slightly softer.
-    - Processing took 371 s against 199 s; pose refinement went from 63 s to 162 s.
-    - The defaults are unchanged. Not checked: other scans, more than 14,000
+    - The last-but-one row counts strong edges in the render with no edge in the
+      photo within 3 px, as a share of the render's strong edges, at 7,000
+      iterations.
+    - At 7,000 iterations 29 of 39 and 30 of 45 views scored higher; the ten lowest
+      rose from 27.2 to 28.2 and from 27.3 to 28.0 on average.
+    - Seen in the renders: dark specks over a desk, a wall and a ceiling light,
+      splatter around a hanging ornament and smears around cables are gone or
+      fainter with more positions. Monitor screens, reflections on frosted glass
+      and a phone screen that changed during the scan look the same.
+    - LPIPS is higher with more positions at either iteration count: the renders
+      are slightly softer. On the 13:17 capture, 14,000 iterations on 39
+      positions scored the same PSNR as 7,000 on 78 positions and a lower LPIPS.
+    - The armrest of the chair the operator sat in during the 13:17 capture
+      dissolves in both datasets: the chair turns with the operator and only the
+      person is masked. A chair beside the operator in the 11:58 capture is drawn
+      with its armrest several times; why is not established.
+    - The defaults are unchanged. Not checked: a walking scan, more than 14,000
       iterations, and positions closer than these.
 - **Near points.** LiDAR points closer than 0.6 m to the sensor (`--min-range`) are
   left out of the session and `points.ply` and counted in `assembly.json`
