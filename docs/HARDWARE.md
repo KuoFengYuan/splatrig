@@ -647,6 +647,28 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
       | One per lens | 30.00, 29.94 | 0.952 | 0.215 |
 
     - Not checked: views that cross the seam (they keep the midpoint).
+    - Letting COLMAP adjust the rig was tried and is not done. With
+      `ba_refine_sensor_from_rig` on, the views' poses relative to each other
+      moved by up to 0.15° and 4 mm, and differently in each scan. Same images,
+      masks and trajectory with the rig fixed and adjusted, trained as above,
+      each run twice:
+
+      | Scan | Held-out views | PSNR, rig fixed | PSNR, rig adjusted | LPIPS |
+      |---|---|---|---|---|
+      | Phone scan of 2026-12-07, 69 positions | 79 | 30.80 | 30.69 | 0.225, 0.225 |
+      | Console capture of 2026-12-03 11:58, 35 positions | 40 | 30.88 | 31.08 | 0.209, 0.208 |
+      | Console capture of 2026-12-03 13:17, 35 positions | 40 | 31.14 | 31.22 | 0.216, 0.216 |
+
+      - Two runs of one case differ by 0.04 dB at most.
+      - On the first scan the held-out views of the back lens lost 0.29 dB.
+      - The mean reprojection error went from 0.942 to 0.942 px, from 0.922 to
+        0.908 px and from 0.944 to 0.937 px.
+      - The photographs' own scale was 0.986, 1.121 and 1.041 of the LiDAR's in
+        these three. The lens spacing in the dataset is scaled with it, so it is
+        33.7, 38.3 and 35.6 mm there.
+      - These datasets were made without the colours of the LiDAR points, which
+        costs about 0.1 dB: the pipeline's own dataset of the first scan scored
+        30.92.
   - On the 2026-11-16 desk scan, 26 frames gave 208 images instead of 135. The run
     took 155 s and 4.5 GB of memory, and the dataset is 634 MB.
   - LichtFeld, 30k iterations, 1M Gaussians, `--mask-mode ignore`, every 8th image
