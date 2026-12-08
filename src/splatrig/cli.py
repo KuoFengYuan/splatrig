@@ -145,6 +145,9 @@ def parser():
                          help="Take a frame each time the rig moved this far, meters")
     process.add_argument("--spacing-deg", type=float, default=10.0,
                          help="... or turned this far, degrees")
+    process.add_argument("--window", type=float, default=0.5,
+                         help="Once a frame is due, keep the least smeared of the frames in "
+                              "this many seconds; shorter gives more frames")
     process.add_argument("--max-turn", type=float, default=60.0,
                          help="Never keep a frame turning faster than this, degrees/s "
                               "(30 at most when the recording gives no exposure times)")
@@ -263,7 +266,8 @@ def main(argv=None):
                                      camera_ypr=tuple(args.camera_ypr) if args.camera_ypr else None,
                                      calibration=args.calibration, video=args.video,
                                      gopro_host=host, every=args.every, spacing_m=args.spacing,
-                                     spacing_deg=args.spacing_deg, max_turn_dps=args.max_turn,
+                                     spacing_deg=args.spacing_deg, window_s=args.window,
+                                     max_turn_dps=args.max_turn,
                                      max_blur_px=args.max_blur,
                                      min_range_m=args.min_range, masks=not args.no_masks,
                                      colors=not args.no_colors, refine=not args.no_refine,

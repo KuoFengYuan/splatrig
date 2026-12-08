@@ -42,6 +42,27 @@ class KeyframeTests(unittest.TestCase):
         self.assertAlmostEqual(turn_rate_dps(path, T0 + 500 * MS), 90, places=6)
         self.assertAlmostEqual(turn_rate_dps(path, T0), 90, places=6)  # clipped at the start
 
+    def test_window_limits_how_often_a_frame_is_taken(self):
+        # A steady 0.5 m/s walk turning 5 deg/s, 10 s of 30 fps video. Each frame smears
+        # less than the one before, so the last frame of every window is the one kept.
+        path = trajectory([(i / 100, 0.5 * i / 100, 5.0 * i / 100) for i in range(1001)])
+        times = [round(i * 1e9 / 30) for i in range(300)]
+        exposure = [0.001 - i * 1e-6 for i in range(300)]
+
+        def count(**options):
+            return select_keyframes(times, T0, path, exposure_s=exposure, focal_px=953.4,
+                                    **options)["report"]["selected"]
+
+        # Due every 0.3 s; the frame kept is half a second later, so about every 0.8 s.
+        self.assertEqual(count(), 13)
+        # Half the spacing alone is still held back by the window.
+        self.assertEqual(count(spacing_m=0.075), 15)
+        self.assertEqual(count(spacing_m=0.075, window_s=0.25), 25)
+        from splatrig.cli import parser
+        args = parser().parse_args(["process-capture", "capture", "--output", "out",
+                                    "--camera-ypr", "0", "0", "0"])
+        self.assertEqual((args.spacing, args.spacing_deg, args.window), (0.15, 10.0, 0.5))
+
     def test_spacing_blur_and_outside_frames(self):
         # 0-2 s: walk 0.5 m/s straight; 2-3 s: stand and spin 120 deg/s; 3-5 s: walk on.
         samples = []
