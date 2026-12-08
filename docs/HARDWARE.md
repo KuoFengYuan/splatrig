@@ -422,6 +422,19 @@ calls it (`sources.py`, which also describes what a source provides).
   and output root, with the steps the source names. A phone bundle's first step
   copies the `.360` from the MAX2 on USB, found by the file name the phone
   recorded; the job stops if that video's gyro does not follow the scan.
+- **How the scan was walked:** once a dataset exists, the scan's page and the
+  finished job say when it will train poorly, from the frame selection in
+  `process.json` (`quality_notes` in `keyframes.py`):
+  - the photo positions lie within 2 m of each other (`span_m`, the largest
+    distance between two of them);
+  - there are fewer than 30 positions;
+  - 40% or more of the video could not be used because it would be smeared. The
+    note names the turn rate that was the limit; when the exposure is so long
+    that the limit falls under 20°/s it says so and asks for more light.
+
+  The phone scan of 2026-12-07 had 13 positions within 1 m and 58% of its video
+  too fast. Trained in LichtFeld, it showed floaters and smeared surfaces away
+  from those positions.
 - **Import:** a source that can read a device adds a bar at the top of **Scans**.
   - It shows whether the device is connected, offers **Import new scans**, and
     shows progress while copying.
@@ -538,11 +551,44 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
 - **Frame choice.** Frames are chosen along the GLIM trajectory, not every Nth frame.
   A frame is due once the rig moved 0.15 m (`--spacing`) or turned 10°
   (`--spacing-deg`) since the last one. Of the frames in the next 0.5 s, the one
-  turning slowest is kept. A frame turning faster than 30°/s (`--max-turn`) is never
-  kept, because it would be blurred. Standing still therefore gives one frame, not
-  dozens. The turn rate comes from the trajectory: blur from rotation is predicted,
-  but exposure time, defocus and rolling shutter are not measured. `--every N`
-  restores fixed spacing. The spacing was halved from 0.3 m / 20° after a 31 s desk
+  that smears least is kept. Standing still therefore gives one frame, not
+  dozens. `--every N` restores fixed spacing.
+  - Smear is predicted per frame in pixels of a dataset view: turn rate (from the
+    trajectory) × exposure time (GPMF `SHUT`, one value per video frame) × focal
+    length. A frame is never kept above 0.75 px (`--max-blur`) or above 60°/s
+    (`--max-turn`). At the 1/1250 s the MAX2 chose in the office scans that is
+    56°/s; at 1/300 s it is 13°/s.
+  - A recording without exposure times keeps the earlier fixed limit of 30°/s.
+  - `process.json` (`keyframes`) records the exposure times, the turn limit they
+    gave and the predicted smear of the chosen frames.
+  - Why not a fixed 30°/s: the scan of 2026-12-07 lost 29 photo positions to it
+    while its frames were exposed for 1/1250 s, which smears 0.4 px at 30°/s.
+  - Checked on the console capture of 2026-12-03 11:58 (812 usable video frames,
+    exposure 1/960 to 1/1315 s), processed in full three ways:
+
+    | | Fixed 30°/s | Fixed 90°/s | 0.75 px, 60°/s cap |
+    |---|---|---|---|
+    | Photo positions | 19 | 37 | 35 |
+    | Video frames not usable | 382 | 0 | 69 |
+    | Views registered by COLMAP | 152/152 | 296/296 | 280/280 |
+    | Mean reprojection error | 0.83 px | 0.93 px | 0.92 px |
+
+    - The mean error rises with more photos of the same points, also for the slow
+      panoramas (0.86 px to 0.95 px under 15°/s). Within the 90°/s run, panoramas
+      at 45 to 60°/s were 0.05 px worse than those under 15°/s; the two above
+      60°/s were 0.16 px worse with a third fewer matches.
+    - Rolling shutter: every view was solved on its own and its direction
+      compared with its panorama's against the turn rate (up to 66°/s). No view
+      is offset in time by more than 0.6 ms, where the sensor's 15.2 ms readout
+      would give 3 ms between a level view and one looking 40° up. The camera
+      evidently corrects it before writing the recording.
+    - Trained as above, once each, every 7th image of its own set held out:
+      PSNR 30.05, SSIM 0.941, LPIPS 0.196 for the 19 positions and 30.90, 0.946,
+      0.206 for the 35. The held-out images differ between the two, and the
+      larger set had the same 7,000 iterations for nearly twice the images, so
+      this shows no harm from the faster frames and no clear gain either.
+    - Not checked: turn rates above 66°/s, exposures longer than 1/800 s, and a
+      comparison on test views common to both selections. The spacing was halved from 0.3 m / 20° after a 31 s desk
   capture gave only 11 frames (55 images), too few for training. The frame filter now runs before the cubemap conversion,
   so skipped frames are only decoded; the output images are byte-identical to the
   previous order.
@@ -562,6 +608,45 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
   - Panoramas are decoded at 7680 px (`--width`), the MAX2's full ~21 px/degree;
     the previous 3840 px halved it. Views are 1600 px (`--size`).
   - `--layout cube-no-down` (five 90° cube views) and `cube` remain available.
+- **One centre per lens.** The two lenses are 34 mm apart, so the front views and
+  the back views are not taken from the same point.
+  - Where the number comes from: the recording's factory calibration, GPMF `SHFZ`
+    in the MP4 box `moov/udta/GPMF` (−34.2 mm on the MAX2 here). `max2.py` reads it
+    and `process.json` (`panoramas.lens_baseline_m`) records it.
+  - What it changes: `rig.json` gets `panorama.lens_baseline_m`, and each `lens`
+    view is placed 17 mm ahead of or behind the camera position, which now names
+    the point midway between the lenses. Pose refinement keeps that spacing in
+    its rig.
+  - A recording that does not state the spacing, or states one outside 10 to
+    80 mm, is processed as before with one centre.
+  - Checked on the phone scan of 2026-12-07 (41 panoramas, 328 views), same
+    panoramas, masks and trajectory with and without the spacing:
+
+    | | One centre | One per lens |
+    |---|---|---|
+    | Mean reprojection error | 0.954 px | 0.901 px |
+    | Centres against the LiDAR poses, median | 21.4 mm | 19.3 mm |
+    | Centres against the LiDAR poses, largest | 39.2 mm | 31.4 mm |
+
+    - COLMAP, left free to place the views, put the back ones 33.5 to 34.7 mm
+      behind the front ones and the front ones within 1.5 mm of each other.
+    - With the spacing fixed the photographs carry their own scale. It came out at
+      0.961 of the LiDAR's; the dataset keeps the LiDAR scale.
+    - The console capture of 2026-12-03 (35 panoramas, 280 views), processed again
+      from its recording: 1.038 px before, 0.944 px with the spacing, and a median
+      10.4 mm against the LiDAR poses where it was 11.8 mm. The earlier run also
+      predates the wider person masks, so this pair differs in more than the
+      spacing.
+    - Trained on the two datasets of 2026-12-07 (same 328 images and masks, only
+      the poses differ): LichtFeld at `db1fa62f2`, 7,000 iterations,
+      `--mask-mode ignore`, every 7th image held out, each run twice.
+
+      | | PSNR | SSIM | LPIPS |
+      |---|---|---|---|
+      | One centre | 28.68, 28.68 | 0.943 | 0.225 |
+      | One per lens | 30.00, 29.94 | 0.952 | 0.215 |
+
+    - Not checked: views that cross the seam (they keep the midpoint).
   - On the 2026-11-16 desk scan, 26 frames gave 208 images instead of 135. The run
     took 155 s and 4.5 GB of memory, and the dataset is 634 MB.
   - LichtFeld, 30k iterations, 1M Gaussians, `--mask-mode ignore`, every 8th image
@@ -619,6 +704,27 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
       - The PyPI package named `sam2` is a third-party upload; install from the
         GitHub repository instead.
       - Without SAM, the operator's place is ignored as described above.
+    - **Across the lens seam.** The `lens` views stay at least 8° from the MAX2's
+      seam, so a person standing in that direction is cut off at a view's edge. People
+      are therefore also looked for in eight wide views (110°, 1024 px) cut from each
+      panorama: six around looking 15° down and two looking up across the seam. They
+      cover every direction, and what they find is carried into the dataset's views
+      of that panorama (`masks.people.sphere` in the report).
+      - Only a person the view shows part of is carried into it, one reaching the
+        image's border. A carried person must score 0.5 and fill 1% of the wide view.
+      - Carried people count towards the operator's usual place.
+      - On the phone scan of 2026-12-07 (13 panoramas) the operator stood at the
+        seam. One front-right photo showed only a hand, which was not detected and
+        trained into the scene; the wide view across the seam found the whole person
+        at 0.99.
+        - With the wide views 39 of the 104 photos gained mask, 5.9% of all pixels
+          against 4.7%. The gain includes that hand and the operator's jacket in
+          all 13 back photos, where 1.5% of the pixels were masked before and 8% are now.
+        - Without the two limits, a figurine, a printed box and a charm on the desk
+          were taken for people in three photos.
+        - Where the jacket is absent, the usual place now masks about 6% of some
+          back photos: floor that other views see.
+        - Masks took 22 s against 12 s.
     - The ground behind the operator is never photographed, so a trained model
       shows a smear there whatever the masks do. Turn the rig around or walk loops so
       other positions see it.
@@ -648,7 +754,8 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     1° and a few millimetres. Trained 3DGS needs sub-pixel agreement.
   - How: COLMAP, run as an external program (`SPLATRIG_COLMAP` or `colmap` on PATH),
     reconstructs the views as a rig. Each panorama's views share one pose, with the
-    rotations they were cut at; this is COLMAP's documented recipe for 360° images.
+    rotations they were cut at and the lens spacing the dataset gives them; this
+    is COLMAP's documented recipe for 360° images.
   - Pairs: as in prior-pose-refine, only pairs that see the same LiDAR points are
     matched. Each view is paired with its 25 most covisible views and with the same
     view 3 panoramas either side. Visibility uses 20 px cells, so points behind a wall

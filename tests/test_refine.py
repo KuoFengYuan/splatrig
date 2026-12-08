@@ -8,9 +8,9 @@ import tempfile
 import unittest
 
 from splatrig.geometry import Pose
-from splatrig.refine import (align, angle_deg, matmul, quaternion, read_text_model,
-                             refine_poses, rotation_matrix, select_pairs, visible_points,
-                             write_model)
+from splatrig.refine import (align, angle_deg, apply, matmul, quaternion, read_text_model,
+                             refine_poses, rig_config, rotation_matrix, select_pairs,
+                             visible_points, write_model)
 
 PARAMS = (100.0, 100.0, 100.0, 100.0)  # 200 x 200 pinhole, 90 degrees
 SIZE = (200, 200)
@@ -65,6 +65,26 @@ class MathTests(unittest.TestCase):
         self.assertLess(result["rotation_error_deg"]["median"], 0.3)
         with self.assertRaises(ValueError):
             align(reference, {})
+
+
+class RigTests(unittest.TestCase):
+    def test_views_keep_their_spacing_in_the_rig(self):
+        # Front and back views of one panorama, 34 mm apart along the viewing axis.
+        front, back = yaw_pose((1.017, 2.0, 0.5), 0), yaw_pose((0.983, 2.0, 0.5), 180)
+        rig, apart = rig_config({1: front, 5: back})
+        self.assertAlmostEqual(apart, 0.034)
+        self.assertEqual(rig[0], {"image_prefix": "v1/", "ref_sensor": True})
+        self.assertEqual(rig[1]["image_prefix"], "v5/")
+        # cam_from_rig places the front (reference) centre 34 mm behind the back camera.
+        self.assertTrue(all(abs(a - b) < 1e-9 for a, b in
+                            zip(rig[1]["cam_from_rig_translation"], (0.0, 0.0, -0.034))))
+        turned = apply(rotation_matrix(rig[1]["cam_from_rig_rotation"]), (0.0, 0.0, 1.0))
+        self.assertTrue(all(abs(a - b) < 1e-9 for a, b in zip(turned, (0.0, 0.0, -1.0))))
+
+    def test_views_with_one_centre_have_no_translation(self):
+        rig, apart = rig_config({1: yaw_pose((1, 2, 0.5), 0), 2: yaw_pose((1, 2, 0.5), 40)})
+        self.assertEqual(apart, 0.0)
+        self.assertEqual(rig[1]["cam_from_rig_translation"], [0.0, 0.0, 0.0])
 
 
 class PairTests(unittest.TestCase):

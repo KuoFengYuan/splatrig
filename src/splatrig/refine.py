@@ -6,9 +6,10 @@ The LiDAR trajectory and the gyro calibration put the views within a few degrees
 and centimetres. 3DGS needs sub-pixel agreement between photographs, which only
 the photographs can give. This step reconstructs the views with COLMAP, run
 externally as a program. It treats each panorama's views as one rig, because
-they were cut from one panorama with known rotations and a shared centre. This
-is COLMAP's own recipe for 360° images, and it leaves one pose per panorama
-instead of one per view.
+they were cut from one panorama with known rotations and known centres: one
+shared centre, or one per lens when the dataset places the two lenses of the
+camera apart. This is COLMAP's own recipe for 360° images, and it leaves one
+pose per panorama instead of one per view.
 
 The reconstruction has its own scale and axes. It is put into the LiDAR world
 frame by a similarity: the rotation from the views' orientations (better
@@ -294,6 +295,31 @@ def run(command, log: Path):
         raise ValueError(f"COLMAP {command[1]} failed; see {log}")
 
 
+def rig_config(pose: dict) -> tuple[list, float]:
+    """COLMAP rig cameras from one panorama's view poses, and how far apart the
+    view centres are.
+
+    The views keep the relative poses the dataset gives them. Their rotations are
+    known exactly; their centres coincide or differ by the camera's lens spacing.
+    A rig with spaced centres also gives the reconstruction its scale.
+    """
+    views = sorted(pose)
+    reference, rig = views[0], []
+    for view in views:
+        entry = {"image_prefix": f"v{view}/"}
+        if view == reference:
+            entry["ref_sensor"] = True
+        else:
+            cam_from_rig = pose[view].inverse().compose(pose[reference])
+            entry["cam_from_rig_rotation"] = list(cam_from_rig.quaternion_wxyz)
+            entry["cam_from_rig_translation"] = [
+                0.0 if abs(v) < 1e-9 else v for v in cam_from_rig.translation]
+        rig.append(entry)
+    apart = max(math.dist(pose[a].translation, pose[b].translation)
+                for a in views for b in views)
+    return rig, apart
+
+
 def refine_poses(dataset: Path, work: Path, *, colmap=None, min_registered=0.9,
                  merge_lidar_points=True, gpu_workers=3, progress=None) -> dict:
     """Refine the dataset's poses in place (see the module docstring)."""
@@ -331,25 +357,14 @@ def refine_poses(dataset: Path, work: Path, *, colmap=None, min_registered=0.9,
             (work / "masks" / target.parent.name).mkdir(exist_ok=True)
             os.symlink(mask.resolve(), work / "masks" / (local + ".png"))
 
-    # Rig: views of one panorama share a centre; their rotations are known exactly.
     first = {}
     for record in records:
         first.setdefault(record["camera_id"], record)
     sample = [r for r in records if r["source_panorama_path"] == frames[0]]
     if len(sample) != len(views):
         return {"refined": False, "reason": "the first panorama does not have every view"}
-    pose = {r["camera_id"]: Pose.from_dict(r["T_world_camera"]) for r in sample}
-    reference_view = views[0]
-    rig = []
-    for view in views:
-        entry = {"image_prefix": f"v{view}/"}
-        if view == reference_view:
-            entry["ref_sensor"] = True
-        else:
-            cam_from_rig = pose[view].inverse().compose(pose[reference_view])
-            entry["cam_from_rig_rotation"] = list(cam_from_rig.quaternion_wxyz)
-            entry["cam_from_rig_translation"] = [0.0, 0.0, 0.0]
-        rig.append(entry)
+    rig, apart = rig_config({r["camera_id"]: Pose.from_dict(r["T_world_camera"])
+                             for r in sample})
     (work / "rig.json").write_text(json.dumps([{"cameras": rig}], indent=1))
 
     log, database = work / "colmap.log", work / "database.db"
@@ -408,7 +423,7 @@ def refine_poses(dataset: Path, work: Path, *, colmap=None, min_registered=0.9,
               "pairs": len(pairs), "all_pairs": len(records) * (len(records) - 1) // 2,
               "registered": len(solved), "models": len(models), "colmap_points": len(points),
               "mean_reprojection_error_px": round(error, 3) if error is not None else None,
-              "seconds": seconds}
+              "view_centres_apart_m": round(apart, 5), "seconds": seconds}
     if registered < min_registered:
         return {**report, "refined": False,
                 "reason": f"only {registered:.0%} of the views registered "

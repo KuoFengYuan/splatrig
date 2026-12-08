@@ -9,7 +9,9 @@ halves of 992 px that overlap by 64 px around the face midline. Removing the
 EAC layout that ffmpeg's v360 filter reads. Layout per max2sphere's MAX2
 template {5888, 1920, 1984, 1920, 32, 7680}; orientation was checked visually.
 
-The hard cut at the lens midline shows stitching parallax for near objects.
+The hard cut at the lens midline shows stitching parallax for near objects: each
+half is seen from its own lens, and the lenses sit a few centimetres apart. The
+recording states that distance (see `lens_baseline_m`).
 Timestamps are media time in the camera clock (first video frame = 0); they are
 not wall-clock or LiDAR time until a clock model maps them.
 """
@@ -30,6 +32,44 @@ TRACK = (5888, 1920)
 FACE = 1920
 HALF = 960
 OVERLAP = 64
+
+
+# Plausible distances between the two lens centres; anything else is not believed.
+BASELINE_RANGE_M = (0.01, 0.08)
+
+
+def lens_baseline_m(path: Path) -> float | None:
+    """Distance between the two lens centres from the recording's factory calibration.
+
+    GPMF SHFZ is the second lens's position along the first lens's axis, in mm
+    (-34.2 on the MAX2 this was written with; COLMAP, left free to place the back
+    views, put them 33.5 to 34.7 mm behind the front ones). None when the file
+    does not say or the value is implausible.
+    """
+    from .gpmf import settings
+    try:
+        shift = settings(path).get("SHFZ")
+    except OSError:
+        return None
+    if isinstance(shift, bool) or not isinstance(shift, (int, float)):
+        return None
+    baseline = abs(shift) / 1000
+    return round(baseline, 5) if BASELINE_RANGE_M[0] <= baseline <= BASELINE_RANGE_M[1] else None
+
+
+def exposure_times_s(path: Path, frames: int, ffmpeg="ffmpeg", ffprobe="ffprobe"):
+    """Exposure time of every video frame in seconds (GPMF SHUT), or None when the
+    recording does not carry exactly one plausible value per frame."""
+    from .gpmf import read_stream
+    try:
+        metadata = probe(path, ffprobe)["metadata"]
+        values = read_stream(path, metadata[0], "SHUT", ffmpeg) if metadata else []
+    except ValueError:
+        return None
+    if len(values) != frames or not all(
+            isinstance(v, float) and 1e-6 < v < 1.0 for v in values):
+        return None
+    return values
 
 
 def select_expression(frames) -> str:
@@ -117,6 +157,7 @@ def extract(path: Path, destination: Path, *, every: int = 15, frames=None, widt
                   "panoramas": len(records), "width": width,
                   "clock": "camera media time, ns from the first video frame",
                   "metadata_streams": info["metadata"],
+                  "lens_baseline_m": lens_baseline_m(path),
                   "limitations": ["hard cut at lens midline: near-object stitching parallax",
                                   "rolling shutter and per-lens exposure not modeled",
                                   "GPMF orientation/stabilization metadata not applied"]}

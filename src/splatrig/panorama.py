@@ -37,6 +37,8 @@ PRESETS["lens"] = [("front", 0, 0), ("front-right", 40, 0), ("front-left", -40, 
                    ("front-up", 0, 40), ("back", 180, 0), ("back-right", -140, 0),
                    ("back-left", 140, 0), ("back-up", 180, 40)]
 PRESET_FOV = {"lens": 80.0}
+# Largest distance between the two lens centres that rig.json may state.
+MAX_LENS_BASELINE_M = 0.2
 
 
 def seam_margin_deg(view: "View", fov_deg: float, samples=20) -> float:
@@ -56,6 +58,16 @@ def seam_margin_deg(view: "View", fov_deg: float, samples=20) -> float:
             side = 1 if z > 0 else -1
             worst = min(worst, math.degrees(math.asin(min(1.0, abs(z)))))
     return worst
+
+
+def lens_side(view: "View", fov_deg: float) -> int:
+    """+1 when the whole view lies in the front lens (sphere +Z), -1 in the back
+    lens, 0 when it crosses the seam and so has no single centre."""
+    if seam_margin_deg(view, fov_deg) < 0:
+        return 0
+    return 1 if rotate(view.rotation(), (0.0, 0.0, 1.0))[2] > 0 else -1
+
+
 INTERPOLATIONS = ("line", "cubic", "lanczos")
 # Measured v360 bilinear noise is about 0.4 input pixels at worst with no mean bias;
 # a half-pixel or axis convention error exceeds these limits.
@@ -244,6 +256,15 @@ def panorama_views(source: Path, destination: Path, *, layout="cube", views_file
     if rig.get("status") not in {"uncalibrated", "calibrated"}:
         raise ValueError("Rig status must be uncalibrated or calibrated")
     T_rig_sphere = Pose.from_dict(panorama["T_rig_sphere"])
+    baseline = panorama.get("lens_baseline_m")
+    if baseline is not None and (isinstance(baseline, bool) or
+                                 not isinstance(baseline, (int, float)) or
+                                 not 0 < baseline <= MAX_LENS_BASELINE_M):
+        raise ValueError("panorama.lens_baseline_m must be a distance in metres up to "
+                         f"{MAX_LENS_BASELINE_M}")
+    # Each half of a dual-lens panorama is seen from its own lens. The sphere origin
+    # is midway between the two, which sit on the sphere's Z axis.
+    sides = [lens_side(view, fov_deg) if baseline else 0 for view in views]
     records, ids = [], set()
     for record in read_jsonl(source / "panoramas.jsonl"):
         panorama_id = positive_id(record["id"])
@@ -266,8 +287,9 @@ def panorama_views(source: Path, destination: Path, *, layout="cube", views_file
     cameras = [{"id": index, "name": view.name, "model": "PINHOLE", "width": size,
                 "height": size, "params": params,
                 "T_rig_camera": T_rig_sphere.compose(
-                    Pose((0, 0, 0), view.rotation())).to_dict()}
-               for index, view in enumerate(views, 1)]
+                    Pose((0, 0, side * baseline / 2 if side else 0.0),
+                         view.rotation())).to_dict()}
+               for index, (view, side) in enumerate(zip(views, sides), 1)]
     with new_output(destination, source) as root:
         for name in ["capture-meta.json", "clock.json", "trajectory.jsonl"]:
             shutil.copyfile(source / name, root / name)
@@ -312,11 +334,15 @@ def panorama_views(source: Path, destination: Path, *, layout="cube", views_file
         write_jsonl(root / "frames.jsonl", frames)
         report = {"source_capture": str(source), "panoramas": len(records),
                   "views": [{"name": view.name, "yaw_deg": view.yaw_deg,
-                             "pitch_deg": view.pitch_deg, "roll_deg": view.roll_deg}
-                            for view in views],
+                             "pitch_deg": view.pitch_deg, "roll_deg": view.roll_deg,
+                             **({"lens": ("both", "front", "back")[side]} if baseline else {})}
+                            for view, side in zip(views, sides)],
+                  "lens_baseline_m": baseline,
                   "frames": len(frames), "size": size, "fov_deg": fov_deg,
                   "interp": interp, "rig_status": rig["status"],
                   "provisional": rig["status"] != "calibrated", **probe,
-                  "not_modeled": NOT_MODELED}
+                  "not_modeled": [name for name in NOT_MODELED
+                                  if name != "stitching_parallax" or not baseline
+                                  or 0 in sides]}
         write_json(root / "panorama-views.json", report)
     return report

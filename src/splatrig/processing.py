@@ -21,6 +21,7 @@ import re
 import threading
 import time
 
+from .keyframes import quality_notes
 from .sources import find
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -70,6 +71,7 @@ def dataset_result(report: dict) -> dict:
             "points": steps.get("dataset", {}).get("voxel_points"),
             "keyframes": keyframes.get("selected"),
             "too_fast": keyframes.get("too_fast"),
+            "quality": quality_notes(keyframes),
             "masks": mask.get("masks"),
             "people": people.get("person_fraction_by_camera") is not None,
             "mask_note": people.get("skipped") or people.get("failed"),

@@ -8,8 +8,8 @@ import unittest
 
 from splatrig.demo import create_panorama_demo, scene_hit
 from splatrig.geometry import Pose, rotate
-from splatrig.panorama import (View, equirect_direction, load_views, panorama_views,
-                               pinhole_params, probe_ffmpeg)
+from splatrig.panorama import (PRESET_FOV, View, equirect_direction, lens_side, load_views,
+                               panorama_views, pinhole_params, probe_ffmpeg)
 from splatrig.session import prepare, read_json, read_jsonl, write_json
 
 HAVE_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
@@ -59,6 +59,14 @@ class PanoramaGeometryTests(unittest.TestCase):
         for size, fov in [(4, 90), (1024, 0), (1024, 180), (True, 90)]:
             with self.assertRaises(ValueError):
                 pinhole_params(size, fov)
+
+
+    def test_lens_views_know_their_lens_and_seam_views_have_none(self):
+        sides = [lens_side(view, PRESET_FOV["lens"]) for view in load_views("lens")]
+        self.assertEqual(sides, [1, 1, 1, 1, -1, -1, -1, -1])
+        self.assertEqual(lens_side(View("right", 90, 0), 90.0), 0)
+        self.assertEqual(lens_side(View("up", 0, 90), 90.0), 0)
+        self.assertEqual(lens_side(View("ahead", 0, 0), 90.0), 1)
 
 
 def decode(path: Path, size: int) -> bytes:
@@ -168,6 +176,44 @@ class PanoramaConversionTests(unittest.TestCase):
         self.assertTrue(close(actual.translation, expected.translation))
         self.assertTrue(close(rotate(actual.quaternion_wxyz, (0.3, -0.2, 1)),
                               rotate(expected.quaternion_wxyz, (0.3, -0.2, 1))))
+
+    def test_each_lens_gets_its_own_centre(self):
+        rig = read_json(self.capture / "rig.json")
+        rig["panorama"]["lens_baseline_m"] = 0.034
+        write_json(self.capture / "rig.json", rig)
+        report = panorama_views(self.capture, self.base / "lens", layout="lens", size=16)
+        self.assertEqual(report["lens_baseline_m"], 0.034)
+        self.assertEqual([view["lens"] for view in report["views"]],
+                         ["front"] * 4 + ["back"] * 4)
+        self.assertNotIn("stitching_parallax", report["not_modeled"])
+        T_sphere_rig = Pose.from_dict(rig["panorama"]["T_rig_sphere"]).inverse()
+        cameras = read_json(self.base / "lens/rig.json")["cameras"]
+        for camera, z in zip(cameras, [0.017] * 4 + [-0.017] * 4):
+            centre = T_sphere_rig.compose(Pose.from_dict(camera["T_rig_camera"])).translation
+            self.assertTrue(close(centre, (0.0, 0.0, z)), camera["name"])
+        # A view across the seam is seen from both lenses and stays at the midpoint.
+        report = panorama_views(self.capture, self.base / "cube", layout="cube", size=16)
+        self.assertEqual([view["lens"] for view in report["views"]],
+                         ["front", "both", "back", "both", "both", "both"])
+        self.assertIn("stitching_parallax", report["not_modeled"])
+        cameras = read_json(self.base / "cube/rig.json")["cameras"]
+        centres = [T_sphere_rig.compose(Pose.from_dict(c["T_rig_camera"])).translation
+                   for c in cameras]
+        self.assertTrue(close(centres[0], (0, 0, 0.017)) and close(centres[1], (0, 0, 0))
+                        and close(centres[2], (0, 0, -0.017)))
+        for bad in (0, -0.01, 0.5, True, "0.03"):
+            rig["panorama"]["lens_baseline_m"] = bad
+            write_json(self.capture / "rig.json", rig)
+            with self.assertRaisesRegex(ValueError, "lens_baseline_m"):
+                panorama_views(self.capture, self.base / "bad", layout="lens", size=16)
+
+    def test_one_centre_without_a_lens_baseline(self):
+        report = panorama_views(self.capture, self.base / "plain", layout="lens", size=16)
+        self.assertIsNone(report["lens_baseline_m"])
+        self.assertNotIn("lens", report["views"][0])
+        self.assertIn("stitching_parallax", report["not_modeled"])
+        rig = read_json(self.base / "plain/rig.json")
+        self.assertEqual(len({tuple(c["T_rig_camera"]["translation"]) for c in rig["cameras"]}), 1)
 
     def test_rejects_existing_pinhole_frames(self):
         (self.capture / "frames.jsonl").write_text("")

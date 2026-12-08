@@ -73,6 +73,14 @@ class AssemblyTests(unittest.TestCase):
             rig = read_json(session / "rig.json")
             self.assertEqual(rig["status"], "uncalibrated")
             self.assertEqual(read_json(session / "clock.json")["status"], "provisional")
+            self.assertNotIn("lens_baseline_m", rig["panorama"])
+            self.assertIsNone(report["lens_baseline_m"])
+            spaced = build_session(base / "spaced", recording=recording, trajectory=trajectory,
+                                   panoramas=panoramas, camera_start_ns=T0 - 100_000_000,
+                                   lens_baseline_m=0.0342)
+            self.assertEqual(spaced["lens_baseline_m"], 0.0342)
+            self.assertEqual(read_json(base / "spaced/rig.json")["panorama"]["lens_baseline_m"],
+                             0.0342)
             T_rig_lidar = Pose.from_dict(rig["T_rig_lidar"])
             self.assertTrue(close(T_rig_lidar.translation, (-0.011, -0.02329, 0.04412)))
             T_rig_sphere = Pose.from_dict(rig["panorama"]["T_rig_sphere"])
