@@ -398,6 +398,62 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
 - `splatrig ros-pointcloud` republishes CustomMsg as PointCloud2 for RViz2/Foxglove
   (no per-point time).
 
+### Scans from other recorders
+
+A capture source lets **Scans** list and process folders that another recorder
+wrote beside the console's own, such as the capture bundles of the SplatRig Capture
+phone app. SplatRig does not read their format; the source does, and SplatRig
+calls it (`sources.py`, which also describes what a source provides).
+
+- **Setup:** the source's package must import in the console's Python. With
+  `tools/splatrig-ros`, put its path in `SPLATRIG_PYTHONPATH` in
+  `~/.config/splatrig/env`. `SPLATRIG_SOURCES` names the source modules, separated
+  by commas. Without it the console tries `splatrig_capture.console` and carries on
+  when that is not installed; a source that fails to import is reported at start.
+- **Listing:** such a scan carries the source's tag (for example iPhone), its
+  duration and walked distance, and the notes the source gives, such as the phone's
+  check that the camera mount has not moved.
+- **Calibration:** each scan brings its own, found by the source. The console's
+  current calibration and camera offset neither apply to it nor change because of
+  it, so **Use as calibration** and the offset fields are not shown. A scan without
+  a calibration, a calibration scan and a scan without MAX2 video are refused with
+  the reason.
+- **Datasets:** **Make 3DGS dataset** runs the source's processing in the same queue
+  and output root, with the steps the source names. A phone bundle's first step
+  copies the `.360` from the MAX2 on USB, found by the file name the phone
+  recorded; the job stops if that video's gyro does not follow the scan.
+- **Import:** a source that can read a device adds a bar at the top of **Scans**.
+  - It shows whether the device is connected, offers **Import new scans**, and
+    shows progress while copying.
+  - A source that can list the device's scans offers **Choose scans** and
+    **Import all new** instead. **Choose scans** lists the scans not yet here, with
+    date, duration, size and a tag for a calibration scan, a scan without video or
+    one deleted here; only the ticked ones are copied.
+  - **Import all new** skips scans deleted in the console; choosing one brings it
+    back.
+  - When done, it lists what was imported, what was already here and what was
+    refused, with the reason.
+  - Imports are refused while recording.
+- Checked with stand-in sources in the tests. Checked once in a browser (1280 and
+  390 px wide, no page errors) with the 2026-12-04 phone bundle, through a
+  temporary adapter around SplatRig Capture's existing `process`:
+  - the scan was imported from a copy of the app's Documents folder, with its
+    calibration found through the phone's mount check;
+  - the dataset was made from the page: 152 images from 19 positions, 469,915
+    coloured points, the same as the command line on that bundle;
+  - the adapter read the `.360` from a local copy, because the MAX2 had been
+    unplugged; the page reported the missing camera on the first attempt.
+
+- Checked on 2026-12-07 with an iPhone on USB, through the same adapter:
+  - importing all new scans copied 16 bundles (868 MB) in about 30 s, none
+    refused, and kept the phone's calibration;
+  - **Choose scans** listed the 16 and copied only the two that were ticked;
+  - the dataset of that day's scan was made from the page, with the `.360` copied
+    off the MAX2 on USB: 104 images from 13 positions, 266,957 points, all 104
+    photo poses refined (0.90 px), in 87 s.
+
+  The source that SplatRig Capture will provide is not yet checked.
+
 ## GLIM bridge
 
 GLIM reads PointCloud2 with a per-point time field and not Livox CustomMsg.
@@ -761,7 +817,12 @@ identity throughout, so the stored image orientation is fixed to the camera.
 
 `process-capture --calibration calibration.json` uses that rotation and re-runs
 the |ω| correlation on every capture for its own clock offset, falling back to
-the record-command time (and saying so) when the correlation is below 0.9.
+the record-command time (and saying so) when the correlation is below 0.9. A
+recording of the LiDAR's datagrams, such as a phone bundle, is refused instead:
+its video is known only by file name, which the MAX2 reuses after its card is
+formatted or swapped, so a weak fit may mean the wrong video. On 2026-12-07 the
+right videos of two phone scans gave 0.998 and 0.999; another scan's video gave
+0.40 and was refused in 10 s, with no dataset written.
 The camera offset comes from the same capture's accelerometers. On a rigid
 mount, the specific forces at two points differ by α×r + ω×(ω×r); gravity and the
 rig's own acceleration cancel. Both accelerometers are box-averaged over ±15 ms,

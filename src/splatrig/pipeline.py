@@ -209,6 +209,29 @@ def gyro_clock(capture, video: Path, guess_ns: int, rotation=None, imus=None) ->
                      lidar["gyro"], guess_ns, rotation)
 
 
+def camera_start(source, fit, video: Path, min_correlation: float, required: bool):
+    """(camera start ns, how it was found, report) from a gyro fit or the recorder's guess.
+
+    fit is what gyro_clock returned, or the ValueError it raised. Without a usable fit
+    the recorder's guess is used, unless the fit is required: a video known only by its
+    file name may be another recording, and only the gyro shows that it is this one.
+    """
+    if isinstance(fit, ValueError):
+        report, problem = {"unused": str(fit)}, f"cannot be timed against this scan ({fit})"
+    else:
+        report = {k: fit[k] for k in ("offset_ns", "magnitude_correlation")}
+        if fit["magnitude_correlation"] >= min_correlation:
+            return fit["offset_ns"], "gyro |w| correlation", report
+        report["unused"] = "correlation too low (too little rotation?)"
+        problem = (f"does not follow this scan's motion (gyro correlation "
+                   f"{fit['magnitude_correlation']:.2f}, needs {min_correlation:.2f})")
+    if required:
+        raise ValueError(f"The MAX2 video {Path(video).name} {problem}. It may be another "
+                         "recording with the same name, after the camera's card was formatted "
+                         "or swapped, or the rig hardly turned during the scan.")
+    return source.camera_start_ns, source.start_method, report
+
+
 def camera_offset_from_imus(camera: dict, lidar: dict, result: dict,
                             t_lidar_imu=MID360_T_LIDAR_IMU, max_half_difference_m=0.02,
                             max_residual_ratio=0.5, min_strength=0.1) -> dict:
@@ -253,7 +276,8 @@ def process_capture(capture, output: Path, *, camera_offset=None,
                     max_mask_fraction=0.25, colors=True, refine=True, depth=False, voxel_m=0.03,
                     max_voxels=2_000_000,
                     rig_radius_m=0.08, person_python=None,
-                    glim_domain=73, min_clock_correlation=0.9, progress=None) -> dict:
+                    glim_domain=73, min_clock_correlation=0.9, require_clock_fit=None,
+                    progress=None) -> dict:
     """Capture folder from `splatrig live`, or another capture source (see BagCapture)
     -> provisional COLMAP dataset.
 
@@ -263,6 +287,10 @@ def process_capture(capture, output: Path, *, camera_offset=None,
     depths/ holds LiDAR depth maps for depth-supervised training (depth=True);
     refine=True replaces the LiDAR poses with COLMAP rig SfM poses put into the
     LiDAR frame, when COLMAP is installed and registers the views (see refine.py).
+    The camera clock comes from both gyroscopes when their correlation reaches
+    min_clock_correlation, else from the recorder's start time; with
+    require_clock_fit (default: the source's clock_fit_required) the capture is
+    refused instead, since the video may not be this capture's.
     progress, if given, is called with the name of each step as it starts.
     """
     from .colorize import colorize, session_panoramas
@@ -337,23 +365,21 @@ def process_capture(capture, output: Path, *, camera_offset=None,
             GoPro(gopro_host, timeout=60).download(media[0], video)
         if source.camera_start_ns is None:
             raise ValueError("The capture has no MAX2 start time for the provisional clock")
-        camera_start, method = source.camera_start_ns, source.start_method
         try:
-            clock = gyro_clock(source, video, source.camera_start_ns,
-                               rotation["R_lidar_gpmf"] if rotation else None)
-            steps["gyro_clock"] = {k: clock[k] for k in ("offset_ns", "magnitude_correlation")}
-            if clock["magnitude_correlation"] >= min_clock_correlation:
-                camera_start, method = clock["offset_ns"], "gyro |w| correlation"
-            else:
-                steps["gyro_clock"]["unused"] = "correlation too low (too little rotation?)"
+            fit = gyro_clock(source, video, source.camera_start_ns,
+                             rotation["R_lidar_gpmf"] if rotation else None)
         except ValueError as error:
-            steps["gyro_clock"] = {"unused": str(error)}
+            fit = error
+        required = getattr(source, "clock_fit_required", False) \
+            if require_clock_fit is None else require_clock_fit
+        camera_start_ns, method, steps["gyro_clock"] = camera_start(
+            source, fit, video, min_clock_correlation, required)
         step("frames")
         frames = times = None
         if every is None:
             track = probe(video)["video"][0]
             times = frame_times_ns(video, track["index"], track["time_base"])
-            chosen = select_keyframes(times, camera_start, trajectory, spacing_m=spacing_m,
+            chosen = select_keyframes(times, camera_start_ns, trajectory, spacing_m=spacing_m,
                                       spacing_deg=spacing_deg, max_turn_dps=max_turn_dps)
             steps["keyframes"] = chosen["report"]
             if not chosen["frames"]:
@@ -365,7 +391,7 @@ def process_capture(capture, output: Path, *, camera_offset=None,
         step("assembly")
         steps["assembly"] = build_session(
             work / "session-panorama", recording=work / "lidar", trajectory=work / "trajectory",
-            panoramas=work / "panoramas", camera_start_ns=camera_start,
+            panoramas=work / "panoramas", camera_start_ns=camera_start_ns,
             camera_offset=camera_offset, camera_ypr=camera_ypr or (0.0, 0.0, 0.0),
             camera_rotation_wxyz=rotation["q_lidar_sphere_wxyz"] if rotation else None,
             clock_method=method, min_range_m=min_range_m)

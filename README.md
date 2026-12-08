@@ -172,6 +172,11 @@ points, to check that they line up.
 - Delete moves a scan and its results to Recently Deleted for 30 days.
 - Deleting for good asks you to type DELETE.
 - The scan of the current calibration cannot be deleted.
+- Scans from another recorder, such as the SplatRig Capture phone app, are listed
+  too when its server package provides a capture source. They bring their own
+  calibration, and **Import new scans** at the top copies new ones from the
+  connected phone (see
+  [hardware integration](docs/HARDWARE.md#scans-from-other-recorders)).
 
 The dataset is written to `~/splatrig-runs/<capture>/dataset/` in COLMAP layout:
 `images/`, `sparse/0/`, `points.ply` with colours, and `masks/` for the rig and

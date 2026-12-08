@@ -67,7 +67,9 @@ after agreeing on what capture data can be released.
   map preview. Calibration and dataset processing start from the same page.
   Coverage feedback, motion warnings and revisit prompts follow the dataset's photo
   rule; they are predictions, not measured image quality. A scan library lists,
-  renames, deletes (Recently Deleted) and previews datasets.
+  renames, deletes (Recently Deleted) and previews datasets. Capture sources add
+  other recorders' scans, such as phone bundles, with their own calibration and a
+  device import; checked with a temporary adapter, not yet over USB.
 - Bounded map storage, status/recovery and reproducible installation.
 - AnyReplica external-scan adapter for review/training, with explicit axes/units.
 - Demonstration footage from physical hardware, calibration records and a sample.

@@ -27,6 +27,7 @@ from .liveslam import GLIM_POINTS_TOPIC, GlimProcess, SlamState, cloud_bytes
 from .library import Library
 from .processing import Processor
 from .scanguide import ScanGuide
+from .sources import Imports, load as load_sources
 from .rosview import POINT, pack_points, ros_import_error, use_dds_profile
 
 WINDOW_FRAMES = 10
@@ -279,7 +280,8 @@ class Recorder:
 def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                  slam: SlamState | None = None, glim: GlimProcess | None = None,
                  processor: Processor | None = None, guide: ScanGuide | None = None,
-                 library: Library | None = None, coach: CalibrationCoach | None = None):
+                 library: Library | None = None, coach: CalibrationCoach | None = None,
+                 imports: Imports | None = None):
     page = ASSET.read_bytes()
 
     def context() -> dict:
@@ -423,9 +425,12 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                                      "slam": slam_status,
                                      "process": processor.status() if processor else None,
                                      "guide": guide.status() if guide else None,
-                                     "coach": coach.status() if coach else None})
+                                     "coach": coach.status() if coach else None,
+                                     "imports": imports.jobs_status() if imports else {}})
             elif path == "/api/guide/cells" and guide is not None:
                 self.send(200, guide.cells_payload(), "application/octet-stream")
+            elif path == "/api/imports":
+                self.send_json(200, {"sources": imports.status() if imports else []})
             elif path == "/api/captures" and processor is not None:
                 self.send_json(200, processor.list_captures())
             elif path.startswith("/api/scans") and library is not None:
@@ -541,6 +546,22 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                 try:
                     limit = 1_200_000 if self.route() == "/api/scans/cover" else 4096
                     self.send_json(200, self.scans_post(self.route(), self.body(limit)))
+                except (ValueError, OSError) as error:
+                    self.send_json(409, {"error": str(error)})
+                return
+            if self.route() == "/api/imports/available" and imports is not None:
+                try:  # asks the device, so only when the operator chooses
+                    self.send_json(200, {"scans": imports.available(self.body().get("label"))})
+                except (ValueError, OSError) as error:
+                    self.send_json(409, {"error": str(error)})
+                return
+            if self.route() == "/api/imports/start" and imports is not None:
+                try:
+                    data = self.body(65536)  # room for a long list of chosen scans
+                    if recorder.process:
+                        raise ValueError("Stop recording before importing")
+                    self.send_json(200, {"sources": imports.start(data.get("label"),
+                                                                  data.get("scans"))})
                 except (ValueError, OSError) as error:
                     self.send_json(409, {"error": str(error)})
                 return
@@ -732,14 +753,20 @@ def serve(port: int, captures: Path, gopro_host: str | None, lidar_topic: str,
     # A calibration or offset given on the command line becomes the console's current
     # one; otherwise the one remembered from the last calibration or dataset is used.
     root = output_root or Path.home() / "splatrig-runs"
-    library = Library(captures, root)
+    try:
+        sources = load_sources()
+    except ValueError as error:  # the console still works for its own captures
+        print(f"{error}; scans from other recorders are not listed", file=sys.stderr, flush=True)
+        sources = []
+    library = Library(captures, root, sources=sources)
     library.purge(expired_only=True)
+    imports = Imports(sources, captures)
 
     def finished(job):
         library.save_meta(job["capture"], last_error=job["error"],
                           last_job={"kind": job["kind"], "finished_ns": job["finished_ns"],
                                     "error": job["error"]})
-    processor = Processor(captures, root, gopro_host, on_finish=finished)
+    processor = Processor(captures, root, gopro_host, on_finish=finished, sources=sources)
     if calibration is not None:
         processor.settings["calibration"] = str(calibration.resolve())
     if camera_offset is not None:
@@ -764,7 +791,7 @@ def serve(port: int, captures: Path, gopro_host: str | None, lidar_topic: str,
               flush=True)
     server = ThreadingHTTPServer(("127.0.0.1", port),
                                  make_handler(lidar, camera, recorder, slam, glim, processor,
-                                              guide, library, coach))
+                                              guide, library, coach, imports))
     server.daemon_threads = True
     if camera.gopro and preview:
         try:
@@ -776,6 +803,8 @@ def serve(port: int, captures: Path, gopro_host: str | None, lidar_topic: str,
     if calibration:
         print(f"Calibration: {calibration} (camera offset {camera_offset} m)", flush=True)
     print(f"Datasets and calibrations go to {processor.root}", flush=True)
+    for source in sources:
+        print(f"Also listing {source.LABEL} scans ({source.__name__})", flush=True)
     print("Press Ctrl+C here to stop.", flush=True)
     if ready:
         ready()

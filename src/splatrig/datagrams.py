@@ -205,7 +205,13 @@ class DatagramCapture:
     read() returns a fresh iterator of (kind, receive_ns, payload) on every call,
     with receive_ns already in the LiDAR's clock (see receive_offset). camera_start_ns
     is the recorder's first guess of when the camera began, in that clock.
+
+    The recorder knows the camera's video only by its file name, which a camera
+    reuses after its card is formatted or swapped. So processing requires the gyro
+    fit to confirm the video instead of falling back to that guess.
     """
+
+    clock_fit_required = True
 
     def __init__(self, folder: Path, read, *, camera_start_ns: int | None, start_method: str,
                  media=()):

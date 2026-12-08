@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: MIT
 """The scan library: names, status, covers, storage and Recently Deleted.
 
-Captures stay where the recorder wrote them and are not modified. What the console
+Captures stay where the recorder wrote them and are not modified. Besides the
+console's own (capture-log.json), the library lists folders that a capture source
+recognizes (see sources.py), such as phone bundles. What the console
 adds lives beside its outputs: <root>/library/<capture>.json holds the name and the
 live guide's summary at Stop, and <root>/library/covers/<capture>.jpg a snapshot of
 the live map. Deleting moves a capture and its outputs into `.deleted` folders with
@@ -16,6 +18,8 @@ from pathlib import Path
 import re
 import shutil
 import time
+
+from .sources import find
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 NAME_MAX = 40
@@ -32,6 +36,15 @@ def default_name(started: float) -> str:
     return f"{moment.strftime('%A')} {part} scan"
 
 
+def describe(source, folder: Path) -> dict:
+    """What a capture source says about one of its folders; {} when it cannot say."""
+    try:
+        described = source.describe(folder)
+    except (OSError, ValueError):
+        return {}
+    return described if isinstance(described, dict) else {}
+
+
 def folder_size(path: Path) -> int:
     total = 0
     for item in path.rglob("*"):
@@ -44,26 +57,36 @@ def folder_size(path: Path) -> int:
 
 
 class Library:
-    def __init__(self, captures: Path, root: Path, keep_days=30, clock=time.time):
+    def __init__(self, captures: Path, root: Path, keep_days=30, clock=time.time, sources=()):
         self.captures, self.root = captures, root
         self.meta_dir = root / "library"
         self.keep_days, self.clock = keep_days, clock
+        self.sources = list(sources)
         self._sizes = {}
+
+    def source(self, folder: Path):
+        """The capture source of a folder not recorded by the console, or None."""
+        if (folder / "capture-log.json").is_file():
+            return None
+        return find(self.sources, folder)
+
+    def is_scan(self, folder: Path) -> bool:
+        return (folder / "capture-log.json").is_file() or self.source(folder) is not None
 
     # ---------- files ----------
     def capture(self, name) -> Path:
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise ValueError("Unknown scan")
         folder = self.captures / name
-        if not (folder / "capture-log.json").is_file():
-            raise ValueError(f"{name} is not a scan recorded by the console")
+        if not self.is_scan(folder):
+            raise ValueError(f"{name} is not a scan the console can read")
         return folder
 
     def ids(self) -> list[str]:
         if not self.captures.is_dir():
             return []
         return [f.name for f in self.captures.iterdir()
-                if NAME.fullmatch(f.name) and (f / "capture-log.json").is_file()]
+                if NAME.fullmatch(f.name) and f.is_dir() and self.is_scan(f)]
 
     def outputs(self, name: str, root: Path | None = None) -> list[Path]:
         """Datasets and calibrations made from a capture, newest last."""
@@ -110,14 +133,25 @@ class Library:
     def entry(self, name: str, *, job=None, queued=(), recording=None,
               calibration: Path | None = None) -> dict:
         folder = self.captures / name
-        try:
-            log = json.loads((folder / "capture-log.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            log = {}
-        lidar, gopro = log.get("lidar", {}), log.get("gopro", {})
-        started = lidar.get("started_ns", int(folder.stat().st_mtime * 1e9)) / 1e9
-        duration = (lidar["stopped_ns"] - lidar["started_ns"]) / 1e9 \
-            if "stopped_ns" in lidar and "started_ns" in lidar else None
+        source = self.source(folder)
+        if source is not None:
+            described = describe(source, folder)
+            started = described.get("started") or folder.stat().st_mtime
+            duration = described.get("duration_s")
+            finished = True
+            video = [m for m in described.get("video") or [] if m.lower().endswith(".360")]
+        else:
+            described = {}
+            try:
+                log = json.loads((folder / "capture-log.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                log = {}
+            lidar, gopro = log.get("lidar", {}), log.get("gopro", {})
+            started = lidar.get("started_ns", int(folder.stat().st_mtime * 1e9)) / 1e9
+            duration = (lidar["stopped_ns"] - lidar["started_ns"]) / 1e9 \
+                if "stopped_ns" in lidar and "started_ns" in lidar else None
+            finished = "stopped_ns" in lidar
+            video = [m for m in gopro.get("new_media", []) if m.endswith(".360")]
         meta = self.meta(name)
         outputs = self.outputs(name)
         datasets = [p for p in outputs if p.name.startswith(name) and (p / "dataset").is_dir()]
@@ -125,7 +159,6 @@ class Library:
                         (p / "calibration.json").is_file()]
         current = calibration is not None and any(
             calibration.resolve().is_relative_to(p.resolve()) for p in calibrations)
-        video = [m for m in gopro.get("new_media", []) if m.endswith(".360")]
         running = job is not None and job.get("capture") == name and not job.get("finished_ns")
         status = ("recording" if recording == name else
                   "processing" if running else
@@ -133,7 +166,9 @@ class Library:
                   "failed" if meta.get("last_error") else
                   "dataset" if datasets else
                   "calibration" if calibrations else "recorded")
-        tags = []
+        tags = [source.LABEL] if source is not None else []
+        if described.get("purpose") == "calibration":
+            tags.append("calibration scan")
         if not video:
             tags.append("LiDAR only")
         if current:
@@ -143,7 +178,7 @@ class Library:
         return {"id": name, "name": meta.get("name") or default_name(started),
                 "custom_name": bool(meta.get("name")), "started": started,
                 "duration_s": round(duration, 1) if duration is not None else None,
-                "finished": "stopped_ns" in lidar, "video": video,
+                "finished": finished, "video": video,
                 "size_bytes": self.size(folder) + sum(self.size(p) for p in outputs),
                 "status": status, "stage": job.get("stage") if running else None,
                 "stages": job.get("stages") if running else None, "tags": tags,
@@ -151,7 +186,14 @@ class Library:
                 "calibration": str(calibrations[-1] / "calibration.json") if calibrations else None,
                 "current_calibration": current, "guide": meta.get("guide"),
                 "last_error": meta.get("last_error"),
-                "cover": self.cover_path(name).is_file() or bool(datasets)}
+                "cover": self.cover_path(name).is_file() or bool(datasets),
+                "source": source.LABEL if source is not None else None,
+                "purpose": described.get("purpose") or "scan",
+                "source_calibration": str(described["calibration"])
+                if described.get("calibration") else None,
+                "source_calibration_problem": described.get("calibration_problem"),
+                "distance_m": described.get("distance_m"),
+                "notes": [list(note) for note in described.get("notes") or []]}
 
     def list(self, sort="newest", filter="all", query="", **context) -> dict:
         if sort not in SORTS or filter not in FILTERS:
@@ -247,8 +289,13 @@ class Library:
             left = self.keep_days - (self.clock() - stamp) / 86400
             meta = self.meta(name)
             try:
-                log = json.loads((trash / name / "capture-log.json").read_text(encoding="utf-8"))
-                automatic = default_name(log["lidar"]["started_ns"] / 1e9)
+                source = self.source(trash / name)
+                if source is not None:
+                    automatic = default_name(describe(source, trash / name)["started"])
+                else:
+                    log = json.loads((trash / name / "capture-log.json").read_text(
+                        encoding="utf-8"))
+                    automatic = default_name(log["lidar"]["started_ns"] / 1e9)
             except (OSError, ValueError, KeyError, TypeError):
                 automatic = name
             found.append({"id": name, "name": meta.get("name") or automatic, "deleted": stamp,

@@ -8,7 +8,7 @@ import zlib
 
 from splatrig.datagrams import (Counts, DatagramCapture, HEADER, import_datagrams, messages,
                                 receive_offset)
-from splatrig.pipeline import BagCapture, capture_source
+from splatrig.pipeline import BagCapture, camera_start, capture_source
 from splatrig.pointlog import iter_points
 from splatrig.session import read_json, read_jsonl
 
@@ -197,6 +197,45 @@ class RecordingTest(unittest.TestCase):
         self.assertEqual((capture.folder, capture.camera_start_ns, capture.media),
                          (folder.resolve(), 123, ["100GOPRO/GS010001.360"]))
         self.assertEqual(capture.start_method, "record-command acknowledgement")
+
+
+class CameraStartTest(unittest.TestCase):
+    """A phone recording's video is confirmed by the gyro fit, or the recording is refused."""
+
+    def setUp(self):
+        self.phone = DatagramCapture(Path("."), lambda: iter(()), camera_start_ns=1_000,
+                                     start_method="phone acknowledgement")
+        self.console = BagCapture.__new__(BagCapture)
+        self.console.camera_start_ns = 1_000
+        self.video = Path("work/media/GS010088.360")
+
+    def test_a_good_fit_sets_the_camera_start(self):
+        start, method, report = camera_start(
+            self.phone, {"offset_ns": 1_098, "magnitude_correlation": 0.999}, self.video, 0.9, True)
+        self.assertEqual((start, method), (1_098, "gyro |w| correlation"))
+        self.assertEqual(report, {"offset_ns": 1_098, "magnitude_correlation": 0.999})
+
+    def test_a_weak_fit_falls_back_only_when_allowed(self):
+        weak = {"offset_ns": 5_000, "magnitude_correlation": 0.12}
+        start, method, report = camera_start(self.console, weak, self.video, 0.9, False)
+        self.assertEqual((start, method), (1_000, "record-command acknowledgement"))
+        self.assertIn("too low", report["unused"])
+        with self.assertRaisesRegex(ValueError, r"video GS010088\.360 does not follow this scan's "
+                                    r"motion \(gyro correlation 0\.12, needs 0\.90\)\. It may be "
+                                    r"another recording with the same name"):
+            camera_start(self.phone, weak, self.video, 0.9, True)
+
+    def test_a_failed_fit_is_refused_when_required(self):
+        failure = ValueError("GS010088.360: no gyroscope stream")
+        start, _, report = camera_start(self.console, failure, self.video, 0.9, False)
+        self.assertEqual((start, report), (1_000, {"unused": "GS010088.360: no gyroscope stream"}))
+        with self.assertRaisesRegex(ValueError, r"cannot be timed against this scan "
+                                    r"\(GS010088\.360: no gyroscope stream\)"):
+            camera_start(self.phone, failure, self.video, 0.9, True)
+
+    def test_only_datagram_recordings_require_the_fit(self):
+        self.assertTrue(DatagramCapture.clock_fit_required)
+        self.assertFalse(getattr(BagCapture, "clock_fit_required", False))
 
 
 if __name__ == "__main__":
