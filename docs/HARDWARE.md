@@ -550,8 +550,8 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
 
 - **Frame choice.** Frames are chosen along the GLIM trajectory, not every Nth frame.
   A frame is due once the rig moved 0.15 m (`--spacing`) or turned 10°
-  (`--spacing-deg`) since the last one. Of the frames in the next 0.5 s, the one
-  that smears least is kept. Standing still therefore gives one frame, not
+  (`--spacing-deg`) since the last one. Of the frames in the next 0.5 s
+  (`--window`), the one that smears least is kept. Standing still therefore gives one frame, not
   dozens. `--every N` restores fixed spacing.
   - Smear is predicted per frame in pixels of a dataset view: turn rate (from the
     trajectory) × exposure time (GPMF `SHUT`, one value per video frame) × focal
@@ -592,6 +592,33 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
   capture gave only 11 frames (55 images), too few for training. The frame filter now runs before the cubemap conversion,
   so skipped frames are only decoded; the output images are byte-identical to the
   previous order.
+  - More positions from the same recording: the window holds the count back as much
+    as the spacing does. On the console capture of 2026-12-03 11:58 (28 s, 5.5 m
+    walked), half the spacing alone gives 52 positions against 35, and
+    `--spacing 0.075 --spacing-deg 5 --window 0.25` gives 68.
+    - Compared on the same held-out views: the 68 positions were processed once
+      (544 of 544 views registered, 0.97 px). One dataset keeps every other
+      position, the other all of them, with the same poses and the same 39 held-out
+      views. Two runs at 7,000 iterations, one at 14,000:
+
+      | | 34 positions | 68 positions |
+      |---|---|---|
+      | PSNR, 7,000 iterations | 30.86, 30.88 | 31.32, 31.36 |
+      | LPIPS, 7,000 iterations | 0.205, 0.205 | 0.214, 0.214 |
+      | PSNR, 14,000 iterations | 31.01 | 31.59 |
+      | LPIPS, 14,000 iterations | 0.193 | 0.208 |
+
+    - At 7,000 iterations 29 of the 39 views scored higher and the ten lowest rose
+      from 27.2 to 28.2 on average. Strong edges in the render with no edge in the
+      photo within 3 px fell from 0.68% to 0.32% of the render's strong edges.
+    - Seen in the renders: dark specks over a desk, a wall and a ceiling light are
+      gone with 68 positions, and cloudy patches on monitor screens are fainter. A
+      chair next to the rig is drawn with its armrest several times in both.
+    - LPIPS is higher with 68 positions at either iteration count: the renders are
+      slightly softer.
+    - Processing took 371 s against 199 s; pose refinement went from 63 s to 162 s.
+    - The defaults are unchanged. Not checked: other scans, more than 14,000
+      iterations, and positions closer than these.
 - **Near points.** LiDAR points closer than 0.6 m to the sensor (`--min-range`) are
   left out of the session and `points.ply` and counted in `assembly.json`
   (`points_near_sensor`). These are the operator, the mount and the cable.
@@ -821,6 +848,18 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     without. That is no gain on held-out views at trained positions, so depth maps
     stay off by default. Their effect on viewpoints away from the path is not
     measured.
+  - Measured again on the phone scan of 2026-12-07 (69 positions, 79 held-out
+    views, LichtFeld `db1fa62f2`, flags as above): PSNR 30.92 and 30.93 without
+    depth maps, 30.20 and 30.26 with them.
+    - The trainer first fits every depth map to the dataset's points. Only 279 of
+      473 maps were fitted (mean correlation 0.71): the points name no image that
+      sees them, so points behind walls are compared as well.
+    - With the LiDAR points each image sees listed in the sparse model, 466 of 473
+      were fitted (correlation 1.00). PSNR was 30.42, still 0.5 dB lower.
+    - Solid splats 20 cm or more in front of the LiDAR surface: 9,339 without
+      depth maps, 6,708 and 9,913 with them. The count includes a desk the LiDAR
+      did not scan; there the depth map shows the wall behind it.
+    - So depth maps stay off, and the sparse model keeps no observation lists.
 - **Trainer check (2026-12-02 and 12-03).** LichtFeld Studio from commit
   `0350159a0` (2026-11-30) does not converge on these datasets. This is still the
   case at `bcc7f590a` (2026-12-03).
