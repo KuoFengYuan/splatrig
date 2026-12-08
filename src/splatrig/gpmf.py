@@ -7,11 +7,15 @@ Each MP4 metadata packet covers one interval of media time; samples inside it
 are spread uniformly over that packet's duration. SCAL divides raw integers
 into physical units (GYRO rad/s, ACCL m/s^2). ORIN names the camera axis of
 each stored component, e.g. "ZXY".
+
+A recording also carries one GPMF block of camera-wide values (the mode it was
+recorded in, the factory lens calibration) in the MP4 box moov/udta/GPMF.
 """
 
 from __future__ import annotations
 
 from fractions import Fraction
+import os
 import struct
 
 from .panorama import run_tool
@@ -96,3 +100,52 @@ def read_imu(path, stream_index: int, ffmpeg="ffmpeg", ffprobe="ffprobe") -> dic
     if offset != len(raw):
         raise ValueError("GPMF packet sizes do not match the extracted metadata stream")
     return result
+
+
+def box(handle, start: int, end: int, name: bytes):
+    """(payload start, payload end) of the first MP4 box `name` between two offsets."""
+    position = start
+    while position + 8 <= end:
+        handle.seek(position)
+        size, kind = struct.unpack(">I4s", handle.read(8))
+        header = 8
+        if size == 1:
+            size, header = struct.unpack(">Q", handle.read(8))[0], 16
+        elif size == 0:
+            size = end - position
+        if size < header or position + size > end:
+            return None
+        if kind == name:
+            return position + header, position + size
+        position += size
+    return None
+
+
+def settings(path) -> dict:
+    """Camera-wide GPMF values of a recording: fourcc -> text, number or list.
+
+    Empty when the file has no moov/udta/GPMF box. A key that repeats keeps its
+    first value. Only the box headers and that one block are read.
+    """
+    with open(path, "rb") as handle:
+        span = (0, os.fstat(handle.fileno()).st_size)
+        for name in (b"moov", b"udta", b"GPMF"):
+            span = box(handle, *span, name)
+            if span is None:
+                return {}
+        handle.seek(span[0])
+        payload = handle.read(span[1] - span[0])
+    found = {}
+
+    def walk(buffer):
+        for key, kind, size, repeat, data in klv(buffer):
+            if kind == 0:
+                walk(data)
+            elif key not in found:
+                value = values(kind, size, repeat, data)
+                if isinstance(value, list):
+                    flat = [v for row in value for v in row]
+                    value = flat[0] if len(flat) == 1 else flat
+                found[key] = value
+    walk(payload)
+    return found

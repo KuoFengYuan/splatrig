@@ -573,6 +573,37 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
   - Panoramas are decoded at 7680 px (`--width`), the MAX2's full ~21 px/degree;
     the previous 3840 px halved it. Views are 1600 px (`--size`).
   - `--layout cube-no-down` (five 90° cube views) and `cube` remain available.
+- **One centre per lens.** The two lenses are 34 mm apart, so the front views and
+  the back views are not taken from the same point.
+  - Where the number comes from: the recording's factory calibration, GPMF `SHFZ`
+    in the MP4 box `moov/udta/GPMF` (−34.2 mm on the MAX2 here). `max2.py` reads it
+    and `process.json` (`panoramas.lens_baseline_m`) records it.
+  - What it changes: `rig.json` gets `panorama.lens_baseline_m`, and each `lens`
+    view is placed 17 mm ahead of or behind the camera position, which now names
+    the point midway between the lenses. Pose refinement keeps that spacing in
+    its rig.
+  - A recording that does not state the spacing, or states one outside 10 to
+    80 mm, is processed as before with one centre.
+  - Checked on the phone scan of 2026-12-07 (41 panoramas, 328 views), same
+    panoramas, masks and trajectory with and without the spacing:
+
+    | | One centre | One per lens |
+    |---|---|---|
+    | Mean reprojection error | 0.954 px | 0.901 px |
+    | Centres against the LiDAR poses, median | 21.4 mm | 19.3 mm |
+    | Centres against the LiDAR poses, largest | 39.2 mm | 31.4 mm |
+
+    - COLMAP, left free to place the views, put the back ones 33.5 to 34.7 mm
+      behind the front ones and the front ones within 1.5 mm of each other.
+    - With the spacing fixed the photographs carry their own scale. It came out at
+      0.961 of the LiDAR's; the dataset keeps the LiDAR scale.
+    - The console capture of 2026-12-03 (35 panoramas, 280 views), processed again
+      from its recording: 1.038 px before, 0.944 px with the spacing, and a median
+      10.4 mm against the LiDAR poses where it was 11.8 mm. The earlier run also
+      predates the wider person masks, so this pair differs in more than the
+      spacing.
+    - Not checked: a training run with and without it, and views that cross the
+      seam (they keep the midpoint).
   - On the 2026-11-16 desk scan, 26 frames gave 208 images instead of 135. The run
     took 155 s and 4.5 GB of memory, and the dataset is 634 MB.
   - LichtFeld, 30k iterations, 1M Gaussians, `--mask-mode ignore`, every 8th image
@@ -680,7 +711,8 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     1° and a few millimetres. Trained 3DGS needs sub-pixel agreement.
   - How: COLMAP, run as an external program (`SPLATRIG_COLMAP` or `colmap` on PATH),
     reconstructs the views as a rig. Each panorama's views share one pose, with the
-    rotations they were cut at; this is COLMAP's documented recipe for 360° images.
+    rotations they were cut at and the lens spacing the dataset gives them; this
+    is COLMAP's documented recipe for 360° images.
   - Pairs: as in prior-pose-refine, only pairs that see the same LiDAR points are
     matched. Each view is paired with its 25 most covisible views and with the same
     view 3 panoramas either side. Visibility uses 20 px cells, so points behind a wall

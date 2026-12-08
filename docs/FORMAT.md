@@ -112,14 +112,30 @@ pitch_deg and optional roll_deg. Each view becomes one camera. Frame IDs are
 source_panorama_path records provenance. The rig status carries over, so an
 uncalibrated T_rig_sphere still blocks final export.
 
+A dual-lens camera sees each half of the panorama from its own lens. The optional
+`panorama.lens_baseline_m` is the distance between the two lens centres in metres
+(0.0342 on a GoPro MAX2). The lenses sit on the sphere's Z axis, the front one
+at +Z, and the sphere origin is midway between them:
+
+```text
+T_rig_camera = T_rig_sphere · (0, 0, ±lens_baseline_m / 2) · R_sphere_view
+```
+
+The sign is + for a view that lies wholly in the front half (z > 0) and − for one
+wholly in the back half. A view that crosses the seam z = 0 is seen from both
+lenses and stays at the origin. `panorama-views.json` names each view's `lens`
+as front, back or both. Without the field every view sits at the origin.
+
 ffmpeg's v360 filter resamples pixels after converting input to 8-bit RGB;
 ffmpeg 6.1 overflows 16-bit bilinear samples at full white. Before each run,
 SplatRig resamples a panorama whose pixels encode their own ray direction and
 refuses to convert if the installed ffmpeg exceeds 0.6 input pixels of maximum
 error or 0.25 pixels of mean bias. `panorama-views.json` records the ffmpeg version
 and probe result. All views share their panorama's timestamp. Rolling shutter,
-stitching parallax, per-view exposure time, lens masks and time-varying
-stabilization are not modeled, and original .360/EAC media is not decoded.
+per-view exposure time, lens masks and time-varying stabilization are not
+modeled, and original .360/EAC media is not decoded. Stitching parallax is
+modeled only by the lens baseline above, for views inside one lens;
+`not_modeled` in `panorama-views.json` lists what applies to a conversion.
 
 ## Time
 

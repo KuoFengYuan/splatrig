@@ -105,12 +105,26 @@ yaw 為正時向右轉，pitch 為正時向上看，roll 為正時視角的 +X �
 capture_id 為全景 id，source_panorama_path 記錄來源。rig 狀態會沿用，
 因此尚未校正的 T_rig_sphere 仍會阻擋正式匯出。
 
+雙鏡頭相機的全景，前後兩半各由自己的鏡頭拍攝。選填的
+`panorama.lens_baseline_m` 是兩顆鏡頭中心的距離，單位為公尺（GoPro MAX2 為
+0.0342）。兩顆鏡頭位於球面的 Z 軸上，前鏡頭在 +Z，球面原點在兩者正中間：
+
+```text
+T_rig_camera = T_rig_sphere · (0, 0, ±lens_baseline_m / 2) · R_sphere_view
+```
+
+完全落在前半球（z > 0）的視角取 +，完全落在後半球的取 −。跨過接縫 z = 0 的視角
+同時來自兩顆鏡頭，維持在原點。`panorama-views.json` 以 `lens` 標示每個視角屬於
+front、back 或 both。沒有這個欄位時，所有視角都在原點。
+
 像素重取樣由 ffmpeg 的 v360 濾鏡執行，輸入會先轉為 8-bit RGB；ffmpeg 6.1
 的 16-bit 雙線性內插在全白處會溢位。每次轉換前，SplatRig 會重取樣一張以像素
 值編碼自身光線方向的全景圖；若安裝的 ffmpeg 最大誤差超過 0.6 個輸入像素，
 或平均偏差超過 0.25 像素，就拒絕轉換。`panorama-views.json` 記錄 ffmpeg 版本
-與探測結果。同一張全景的所有視角共用其時間戳。rolling shutter、拼接視差、
-各視角曝光時間、鏡頭遮罩及隨時間變化的防震均未建模，也不解碼原始 .360／EAC 影片。
+與探測結果。同一張全景的所有視角共用其時間戳。rolling shutter、各視角曝光時間、
+鏡頭遮罩及隨時間變化的防震均未建模，也不解碼原始 .360／EAC 影片。拼接視差只由上述
+的鏡頭間距處理，且僅限完全落在單一鏡頭內的視角；`panorama-views.json` 的
+`not_modeled` 列出該次轉換實際未建模的項目。
 
 ## 時間
 

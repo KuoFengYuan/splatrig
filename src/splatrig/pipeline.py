@@ -50,9 +50,11 @@ def build_session(destination: Path, *, recording: Path, trajectory: Path, panor
                   camera_start_ns: int, camera_offset=(0.0, 0.0, 0.0), camera_ypr=(0.0, 0.0, 0.0),
                   camera_rotation_wxyz=None, clock_method="record-command acknowledgement",
                   t_lidar_imu=MID360_T_LIDAR_IMU, max_pose_gap_ns=200_000_000,
-                  min_range_m=0.0) -> dict:
+                  min_range_m=0.0, lens_baseline_m=None) -> dict:
     """Session from a recording, trajectory and panoramas; points closer than
-    min_range_m to the LiDAR (the operator, the mount) are left out and counted."""
+    min_range_m to the LiDAR (the operator, the mount) are left out and counted.
+    lens_baseline_m is the distance between the camera's two lens centres, when
+    the recording states it; the camera offset then names the point midway."""
     source = read_json(trajectory / "trajectory-source.json")
     poses = list(read_jsonl(trajectory / "trajectory.jsonl"))
     first, last = poses[0]["timestamp_ns"], poses[-1]["timestamp_ns"]
@@ -110,12 +112,14 @@ def build_session(destination: Path, *, recording: Path, trajectory: Path, panor
             "note": "Version-1 assembly: hand-measured camera mount and command-time clock."})
         write_json(root / "rig.json", {
             "status": "uncalibrated", "T_rig_lidar": T_rig_lidar.to_dict(), "cameras": [],
-            "panorama": {"projection": "equirectangular", "T_rig_sphere": T_rig_sphere.to_dict()}})
+            "panorama": {"projection": "equirectangular", "T_rig_sphere": T_rig_sphere.to_dict(),
+                         **({"lens_baseline_m": lens_baseline_m} if lens_baseline_m else {})}})
         report = {"rig_frame": source.get("tracked_frame", "imu"),
                   "T_lidar_imu": list(t_lidar_imu), "camera_offset_m": list(camera_offset),
                   "camera_rotation": ("gyro calibration" if camera_rotation_wxyz
                                       else {"hand_entered_ypr_deg": list(camera_ypr)}),
-                  "T_lidar_sphere": T_lidar_sphere.to_dict(), "rig_status": "uncalibrated",
+                  "T_lidar_sphere": T_lidar_sphere.to_dict(),
+                  "lens_baseline_m": lens_baseline_m or None, "rig_status": "uncalibrated",
                   "clock_status": "provisional", "clock_method": clock_method,
                   "camera_start_ns": camera_start_ns,
                   "trajectory_ns": [first, last], "lidar_clock": lidar_report["clock"]["status"],
@@ -394,7 +398,8 @@ def process_capture(capture, output: Path, *, camera_offset=None,
             panoramas=work / "panoramas", camera_start_ns=camera_start_ns,
             camera_offset=camera_offset, camera_ypr=camera_ypr or (0.0, 0.0, 0.0),
             camera_rotation_wxyz=rotation["q_lidar_sphere_wxyz"] if rotation else None,
-            clock_method=method, min_range_m=min_range_m)
+            clock_method=method, min_range_m=min_range_m,
+            lens_baseline_m=steps["panoramas"].get("lens_baseline_m"))
         step("views")
         steps["views"] = panorama_views(work / "session-panorama", work / "session",
                                         layout=layout, size=view_size)
