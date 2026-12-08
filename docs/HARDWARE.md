@@ -428,7 +428,9 @@ calls it (`sources.py`, which also describes what a source provides).
   - the photo positions lie within 2 m of each other (`span_m`, the largest
     distance between two of them);
   - there are fewer than 30 positions;
-  - 40% or more of the video turned faster than the 30°/s limit.
+  - 40% or more of the video could not be used because it would be smeared. The
+    note names the turn rate that was the limit; when the exposure is so long
+    that the limit falls under 20°/s it says so and asks for more light.
 
   The phone scan of 2026-12-07 had 13 positions within 1 m and 58% of its video
   too fast. Trained in LichtFeld, it showed floaters and smeared surfaces away
@@ -549,11 +551,39 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
 - **Frame choice.** Frames are chosen along the GLIM trajectory, not every Nth frame.
   A frame is due once the rig moved 0.15 m (`--spacing`) or turned 10°
   (`--spacing-deg`) since the last one. Of the frames in the next 0.5 s, the one
-  turning slowest is kept. A frame turning faster than 30°/s (`--max-turn`) is never
-  kept, because it would be blurred. Standing still therefore gives one frame, not
-  dozens. The turn rate comes from the trajectory: blur from rotation is predicted,
-  but exposure time, defocus and rolling shutter are not measured. `--every N`
-  restores fixed spacing. The spacing was halved from 0.3 m / 20° after a 31 s desk
+  that smears least is kept. Standing still therefore gives one frame, not
+  dozens. `--every N` restores fixed spacing.
+  - Smear is predicted per frame in pixels of a dataset view: turn rate (from the
+    trajectory) × exposure time (GPMF `SHUT`, one value per video frame) × focal
+    length. A frame is never kept above 0.75 px (`--max-blur`) or above 60°/s
+    (`--max-turn`). At the 1/1250 s the MAX2 chose in the office scans that is
+    56°/s; at 1/300 s it is 13°/s.
+  - A recording without exposure times keeps the earlier fixed limit of 30°/s.
+  - `process.json` (`keyframes`) records the exposure times, the turn limit they
+    gave and the predicted smear of the chosen frames.
+  - Why not a fixed 30°/s: the scan of 2026-12-07 lost 29 photo positions to it
+    while its frames were exposed for 1/1250 s, which smears 0.4 px at 30°/s.
+  - Checked on the console capture of 2026-12-03 11:58 (812 usable video frames,
+    exposure 1/960 to 1/1315 s), processed in full three ways:
+
+    | | Fixed 30°/s | Fixed 90°/s | 0.75 px, 60°/s cap |
+    |---|---|---|---|
+    | Photo positions | 19 | 37 | 35 |
+    | Video frames not usable | 382 | 0 | 69 |
+    | Views registered by COLMAP | 152/152 | 296/296 | 280/280 |
+    | Mean reprojection error | 0.83 px | 0.93 px | 0.92 px |
+
+    - The mean error rises with more photos of the same points, also for the slow
+      panoramas (0.86 px to 0.95 px under 15°/s). Within the 90°/s run, panoramas
+      at 45 to 60°/s were 0.05 px worse than those under 15°/s; the two above
+      60°/s were 0.16 px worse with a third fewer matches.
+    - Rolling shutter: every view was solved on its own and its direction
+      compared with its panorama's against the turn rate (up to 66°/s). No view
+      is offset in time by more than 0.6 ms, where the sensor's 15.2 ms readout
+      would give 3 ms between a level view and one looking 40° up. The camera
+      evidently corrects it before writing the recording.
+    - Not checked: a training run on the denser set, turn rates above 66°/s, and
+      exposures longer than 1/800 s. The spacing was halved from 0.3 m / 20° after a 31 s desk
   capture gave only 11 frames (55 images), too few for training. The frame filter now runs before the cubemap conversion,
   so skipped frames are only decoded; the output images are byte-identical to the
   previous order.

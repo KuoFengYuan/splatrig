@@ -145,8 +145,12 @@ def parser():
                          help="Take a frame each time the rig moved this far, meters")
     process.add_argument("--spacing-deg", type=float, default=10.0,
                          help="... or turned this far, degrees")
-    process.add_argument("--max-turn", type=float, default=30.0,
-                         help="Never keep a frame turning faster than this (blur), degrees/s")
+    process.add_argument("--max-turn", type=float, default=60.0,
+                         help="Never keep a frame turning faster than this, degrees/s "
+                              "(30 at most when the recording gives no exposure times)")
+    process.add_argument("--max-blur", type=float, default=0.75,
+                         help="Never keep a frame whose turn smears it further than this "
+                              "during its exposure, pixels of a view")
     process.add_argument("--min-range", type=float, default=0.6,
                          help="Drop LiDAR points closer than this to the sensor, meters")
     process.add_argument("--no-masks", action="store_true",
@@ -260,6 +264,7 @@ def main(argv=None):
                                      calibration=args.calibration, video=args.video,
                                      gopro_host=host, every=args.every, spacing_m=args.spacing,
                                      spacing_deg=args.spacing_deg, max_turn_dps=args.max_turn,
+                                     max_blur_px=args.max_blur,
                                      min_range_m=args.min_range, masks=not args.no_masks,
                                      colors=not args.no_colors, refine=not args.no_refine,
                                      depth=args.depth,

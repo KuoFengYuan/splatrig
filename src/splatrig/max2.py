@@ -57,6 +57,21 @@ def lens_baseline_m(path: Path) -> float | None:
     return round(baseline, 5) if BASELINE_RANGE_M[0] <= baseline <= BASELINE_RANGE_M[1] else None
 
 
+def exposure_times_s(path: Path, frames: int, ffmpeg="ffmpeg", ffprobe="ffprobe"):
+    """Exposure time of every video frame in seconds (GPMF SHUT), or None when the
+    recording does not carry exactly one plausible value per frame."""
+    from .gpmf import read_stream
+    try:
+        metadata = probe(path, ffprobe)["metadata"]
+        values = read_stream(path, metadata[0], "SHUT", ffmpeg) if metadata else []
+    except ValueError:
+        return None
+    if len(values) != frames or not all(
+            isinstance(v, float) and 1e-6 < v < 1.0 for v in values):
+        return None
+    return values
+
+
 def select_expression(frames) -> str:
     """ffmpeg select expression (commas escaped for a filter graph) for frame indices."""
     return "+".join(f"eq(n\\,{index})" for index in frames)

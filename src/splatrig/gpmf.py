@@ -102,6 +102,33 @@ def read_imu(path, stream_index: int, ffmpeg="ffmpeg", ffprobe="ffprobe") -> dic
     return result
 
 
+def stream_values(payload: bytes, name: str) -> list:
+    """Every sample of one GPMF stream in a block of packets, in order, unscaled."""
+    found = []
+
+    def walk(buffer):
+        for key, kind, size, repeat, data in klv(buffer):
+            if kind == 0:
+                walk(data)
+            elif key == name:
+                rows = values(kind, size, repeat, data)
+                if isinstance(rows, list):
+                    found.extend(row[0] if len(row) == 1 else row for row in rows)
+    walk(payload)
+    return found
+
+
+def read_stream(path, stream_index: int, name: str, ffmpeg="ffmpeg") -> list:
+    """Every sample of one GPMF stream of a recording, in file order.
+
+    For the streams a camera writes once per video frame (SHUT, the exposure time
+    in seconds; ISOE, the sensor gain) the list lines up with the video frames.
+    """
+    raw = run_tool([ffmpeg, "-v", "error", "-i", str(path), "-map", f"0:{stream_index}",
+                    "-c", "copy", "-f", "data", "pipe:1"])
+    return stream_values(raw, name)
+
+
 def box(handle, start: int, end: int, name: bytes):
     """(payload start, payload end) of the first MP4 box `name` between two offsets."""
     position = start

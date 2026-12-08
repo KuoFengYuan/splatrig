@@ -275,7 +275,8 @@ def camera_offset_from_imus(camera: dict, lidar: dict, result: dict,
 def process_capture(capture, output: Path, *, camera_offset=None,
                     camera_ypr=None, calibration: Path | None = None,
                     video: Path | None = None, gopro_host: str | None = None, every=None,
-                    spacing_m=0.15, spacing_deg=10.0, max_turn_dps=30.0, width=7680,
+                    spacing_m=0.15, spacing_deg=10.0, max_turn_dps=60.0, max_blur_px=0.75,
+                    width=7680,
                     view_size=1600, layout="lens", min_range_m=0.6, masks=True,
                     max_mask_fraction=0.25, colors=True, refine=True, depth=False, voxel_m=0.03,
                     max_voxels=2_000_000,
@@ -305,8 +306,8 @@ def process_capture(capture, output: Path, *, camera_offset=None,
     from .glim import import_trajectory, write_glim_bag, write_glim_config
     from .gopro import GoPro
     from .keyframes import select_keyframes
-    from .max2 import extract, frame_times_ns, probe
-    from .panorama import View, panorama_views, seam_margin_deg
+    from .max2 import exposure_times_s, extract, frame_times_ns, probe
+    from .panorama import PRESET_FOV, View, panorama_views, pinhole_params, seam_margin_deg
     from .personmask import TORCH_PYTHON, run as run_person_masks
     from .selfmask import any_rule, estimate, in_bins, rig_rule, write_masks
     from .session import VoxelBudget, prepare
@@ -383,8 +384,13 @@ def process_capture(capture, output: Path, *, camera_offset=None,
         if every is None:
             track = probe(video)["video"][0]
             times = frame_times_ns(video, track["index"], track["time_base"])
+            # Smear is judged in pixels of a dataset view, from each frame's exposure.
             chosen = select_keyframes(times, camera_start_ns, trajectory, spacing_m=spacing_m,
-                                      spacing_deg=spacing_deg, max_turn_dps=max_turn_dps)
+                                      spacing_deg=spacing_deg, max_turn_dps=max_turn_dps,
+                                      exposure_s=exposure_times_s(video, len(times)),
+                                      focal_px=pinhole_params(
+                                          view_size, PRESET_FOV.get(layout, 90.0))[0],
+                                      max_blur_px=max_blur_px)
             steps["keyframes"] = chosen["report"]
             if not chosen["frames"]:
                 raise ValueError("No video frame is inside the trajectory and turning slowly "

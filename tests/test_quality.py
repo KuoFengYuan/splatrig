@@ -84,6 +84,49 @@ class KeyframeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             select_keyframes([0], T0, path, spacing_m=0)
 
+    def test_exposure_decides_how_fast_a_kept_frame_may_turn(self):
+        # A steady 45 deg/s turn on the spot, 3 s of 30 fps video.
+        path = trajectory([(i / 100, 0.0, 45.0 * i / 100) for i in range(301)])
+        times = [round(i * 1e9 / 30) for i in range(90)]
+        focal = 953.4  # a 1600 px view of 80 degrees
+
+        def choose(**options):
+            return select_keyframes(times, T0, path, spacing_deg=10, **options)["report"]
+
+        # No exposure times: nothing over 30 deg/s is kept, whatever the cap.
+        blind = choose()
+        self.assertEqual((blind["selected"], blind["too_fast"], blind["max_turn_dps"]),
+                         (0, 90, 30.0))
+        self.assertIsNone(blind["max_blur_px"])
+        self.assertIn("no exposure times", blind["limits"][0])
+        # 1/1250 s smears 0.6 px at 45 deg/s: every frame is usable.
+        short = choose(exposure_s=[1 / 1250] * 90, focal_px=focal)
+        self.assertEqual(short["too_fast"], 0)
+        self.assertGreaterEqual(short["selected"], 8)  # 135 degrees, one every 10 or so
+        self.assertAlmostEqual(short["selected_blur_px"]["median"], 0.6, places=1)
+        self.assertEqual(short["turn_limit_dps"]["median"], 56.3)
+        self.assertEqual(short["exposure_s"]["median"], 0.0008)
+        # 1/300 s smears 2.5 px: none is.
+        long = choose(exposure_s=[1 / 300] * 90, focal_px=focal)
+        self.assertEqual((long["selected"], long["too_fast"]), (0, 90))
+        self.assertEqual(long["turn_limit_dps"]["median"], 13.5)
+        # A looser blur limit lets them in; the turn cap still applies.
+        self.assertGreater(choose(exposure_s=[1 / 300] * 90, focal_px=focal,
+                                  max_blur_px=3.0)["selected"], 0)
+        self.assertEqual(choose(exposure_s=[1 / 8000] * 90, focal_px=focal,
+                                max_turn_dps=40)["selected"], 0)
+        # Of the frames in a window, the one with the shortest exposure smears least.
+        mixed = [1 / 1000] * 90
+        mixed[7] = 1 / 2000
+        picked = select_keyframes(times, T0, path, spacing_deg=10, exposure_s=mixed,
+                                  focal_px=focal)
+        self.assertEqual(picked["frames"][0], 7)
+        for bad in ([1 / 1000] * 89, [1 / 1000] * 89 + [2.0]):
+            with self.assertRaisesRegex(ValueError, "one per video frame"):
+                choose(exposure_s=bad, focal_px=focal)
+        with self.assertRaises(ValueError):
+            choose(max_blur_px=0)
+
     def test_notes_on_how_a_scan_was_walked(self):
         # The phone scan of 2026-12-07: 13 positions within a metre, mostly turning.
         notes = quality_notes({"selected": 13, "span_m": 0.96, "candidates": 553,
@@ -92,6 +135,19 @@ class KeyframeTests(unittest.TestCase):
         self.assertIn("All 13 photo positions lie within 1.0 m", notes[0][1])
         self.assertIn("Only 13 photo positions", notes[1][1])
         self.assertIn("58% of the video was turning faster than 30°/s", notes[2][1])
+        # With exposure times the note names the limit those frames had...
+        timed = {"selected": 41, "span_m": 3.5, "candidates": 1000, "too_fast": 450,
+                 "max_turn_dps": 60.0, "turn_limit_dps": {"min": 51.0, "median": 56.3, "max": 60.0},
+                 "exposure_s": {"min": 0.0007, "median": 0.0008, "max": 0.00088}}
+        self.assertIn("45% of the video was turning faster than 56°/s",
+                      quality_notes(timed)[0][1])
+        # ... and in poor light it blames the exposure, not the operator.
+        dark = {**timed, "turn_limit_dps": {"min": 2.5, "median": 2.7, "max": 3.0},
+                "exposure_s": {"min": 0.016, "median": 1 / 60, "max": 0.017}}
+        note = quality_notes(dark)[0][1]
+        self.assertIn("exposed for 1/60 s", note)
+        self.assertIn("slower than 3°/s", note)
+        self.assertIn("more light", note)
         # A scan that was walked: a remark on the skipped frames at most.
         walked = {"selected": 120, "span_m": 9.4, "candidates": 3000, "too_fast": 50}
         self.assertEqual(quality_notes(walked),
