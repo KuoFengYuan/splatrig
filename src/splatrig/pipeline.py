@@ -410,7 +410,7 @@ def process_capture(capture, output: Path, *, camera_offset=None,
             lens_baseline_m=steps["panoramas"].get("lens_baseline_m"))
         step("views")
         steps["views"] = panorama_views(work / "session-panorama", work / "session",
-                                        layout=layout, size=view_size)
+                                        layout=layout, size=view_size, video=video)
         for view in steps["views"]["views"]:  # MAX2 lens seam: negative means crossed
             view["seam_margin_deg"] = round(seam_margin_deg(
                 View(view["name"], view["yaw_deg"], view["pitch_deg"], view["roll_deg"]),

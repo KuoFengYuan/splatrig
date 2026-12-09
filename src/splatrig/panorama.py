@@ -2,7 +2,8 @@
 """Fixed PINHOLE views cut from equirectangular panoramas.
 
 The core computes every intrinsic and extrinsic; an external ffmpeg process only
-resamples pixels. Its orientation convention is measured before each conversion.
+resamples pixels. Its orientation and pixel-centre conventions are measured before
+each conversion.
 """
 
 from __future__ import annotations
@@ -69,10 +70,10 @@ def lens_side(view: "View", fov_deg: float) -> int:
 
 
 INTERPOLATIONS = ("line", "cubic", "lanczos")
-# Measured v360 bilinear noise is about 0.4 input pixels at worst with no mean bias;
+# v360 read through `equirect_input` stays within 0.02 input pixels of the model;
 # a half-pixel or axis convention error exceeds these limits.
-PROBE_MAX_ERROR_PX = 0.6
-PROBE_MAX_BIAS_PX = 0.25
+PROBE_MAX_ERROR_PX = 0.1
+PROBE_MAX_BIAS_PX = 0.05
 NOT_MODELED = ["rolling_shutter", "stitching_parallax", "per_view_exposure_time",
                "lens_masks", "time_varying_stabilization"]
 
@@ -87,6 +88,20 @@ def equirect_direction(u: float, v: float, width: int, height: int):
     latitude = math.pi / 2 - v / height * math.pi
     return (math.cos(latitude) * math.sin(longitude), -math.sin(latitude),
             math.cos(latitude) * math.cos(longitude))
+
+
+def equirect_input(width: int, height: int) -> str:
+    """v360 input options for a panorama whose pixel centres sit at +0.5.
+
+    v360 writes panoramas that way but reads them as if the first and last pixel
+    centres were the edges of the field. Left alone, that moves what a view reads
+    by up to half a panorama pixel, most at the back and near the poles, and in
+    opposite directions either side of the back. Stating a field one pixel short
+    of 360 by 180 degrees puts every centre where it belongs.
+    """
+    number = lambda value: format(value, ".12g")
+    return (f"input=e:ih_fov={number(360 * (width - 1) / width)}"
+            f":iv_fov={number(180 * (height - 1) / height)}")
 
 
 @dataclass(frozen=True)
@@ -119,9 +134,11 @@ class View:
         return multiply(multiply(axis(2, self.yaw_deg), axis(1, self.pitch_deg)),
                         axis(3, self.roll_deg))
 
-    def ffmpeg_filter(self, size: int, fov_deg: float, interp: str) -> str:
+    def ffmpeg_filter(self, size: int, fov_deg: float, interp: str, source: str) -> str:
+        """v360 filter for this view; `source` holds the input options (see
+        `equirect_input`)."""
         number = lambda value: format(value, ".12g")
-        return (f"v360=input=e:output=flat:yaw={number(self.yaw_deg)}"
+        return (f"v360={source}:output=flat:yaw={number(self.yaw_deg)}"
                 f":pitch={number(self.pitch_deg)}:roll={number(self.roll_deg)}"
                 f":h_fov={number(fov_deg)}:v_fov={number(fov_deg)}"
                 f":w={size}:h={size}:interp={interp}")
@@ -164,25 +181,28 @@ def run_tool(command, stdin: bytes | None = None) -> bytes:
     return process.stdout
 
 
-def probe_ffmpeg(ffmpeg: str = "ffmpeg") -> dict:
-    """Measure the installed v360 orientation and pixel-center convention.
+def resampling_error(ffmpeg: str, rays, width: int, height: int, source: str,
+                      pixel_rad: float, view: "View | None" = None, size: int = 48,
+                      fov_deg: float = 90.0, inside=None):
+    """Largest error and mean (longitude, latitude) bias of v360, in input pixels.
 
-    A panorama whose 16-bit pixels encode their own ray direction is resampled
-    into an oblique view; each output pixel is compared with this module's model.
+    An image whose 16-bit pixels encode their own ray direction (`rays` gives one
+    unit ray per pixel in row order) is resampled into an oblique view; each output
+    pixel is compared with this module's model. `inside(ray)` leaves out the rays the
+    image does not describe; pixel_rad is the angle one input pixel spans.
     Values stay within [0.1, 0.9] to avoid 16-bit interpolation overflow.
     """
-    width, height, size, fov = 512, 256, 48, 90.0
-    view = View("probe", 37, -23, 11)
+    view = view or View("probe", 37, -23, 11)
     samples = array.array("H")
-    for v in range(height):
-        for u in range(width):
-            ray = equirect_direction(u + 0.5, v + 0.5, width, height)
-            samples.extend(round((0.5 + 0.4 * c) * 65535) for c in ray)
+    for ray in rays:
+        samples.extend(round((0.5 + 0.4 * c) * 65535) for c in ray)
+    if len(samples) != width * height * 3:
+        raise ValueError("The probe image does not match its stated size")
     if sys.byteorder != "little":
         samples.byteswap()
     output = run_tool([ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb48le",
                        "-s", f"{width}x{height}", "-i", "pipe:0",
-                       "-vf", view.ffmpeg_filter(size, fov, "line"),
+                       "-vf", view.ffmpeg_filter(size, fov_deg, "line", source),
                        "-f", "rawvideo", "-pix_fmt", "rgb48le", "pipe:1"],
                       samples.tobytes())
     result = array.array("H")
@@ -191,10 +211,9 @@ def probe_ffmpeg(ffmpeg: str = "ffmpeg") -> dict:
         result.byteswap()
     if len(result) != size * size * 3:
         raise ValueError("ffmpeg probe returned an unexpected image size")
-    fx, fy, cx, cy = pinhole_params(size, fov)
+    fx, fy, cx, cy = pinhole_params(size, fov_deg)
     q = view.rotation()
-    pixel = 2 * math.pi / width
-    worst, bias, count = 0.0, [0.0, 0.0], size * size
+    worst, bias, count = 0.0, [0.0, 0.0], 0
 
     def unit(values):
         norm = math.dist(values, (0, 0, 0))
@@ -202,27 +221,48 @@ def probe_ffmpeg(ffmpeg: str = "ffmpeg") -> dict:
 
     for v in range(size):
         for u in range(size):
+            expected = unit(rotate(q, ((u + 0.5 - cx) / fx, (v + 0.5 - cy) / fy, 1.0)))
+            if inside and not inside(expected):
+                continue
             index = (v * size + u) * 3
             seen = unit([(result[index + k] / 65535 - 0.5) / 0.4 for k in range(3)])
-            expected = unit(rotate(q, ((u + 0.5 - cx) / fx, (v + 0.5 - cy) / fy, 1.0)))
             dot = max(-1.0, min(1.0, sum(a * b for a, b in zip(seen, expected))))
-            worst = max(worst, math.acos(dot) / pixel)
+            worst = max(worst, math.acos(dot) / pixel_rad)
             longitude = (math.atan2(seen[0], seen[2]) - math.atan2(expected[0], expected[2])
                          + math.pi) % (2 * math.pi) - math.pi
-            bias[0] += longitude * math.hypot(expected[0], expected[2]) / pixel / count
-            bias[1] += (math.asin(-seen[1]) - math.asin(-expected[1])) / pixel / count
+            bias[0] += longitude * math.hypot(expected[0], expected[2]) / pixel_rad
+            bias[1] += (math.asin(-seen[1]) - math.asin(-expected[1])) / pixel_rad
+            count += 1
+    if count < size * size // 4:
+        raise ValueError("The probe view lies mostly outside the probe image")
+    return worst, [value / count for value in bias]
+
+
+def probe_report(ffmpeg: str, worst: float, bias, input_width: int, what: str) -> dict:
+    """Probe result for a report; refuses a convention that differs from the model."""
     version = run_tool([ffmpeg, "-version"]).decode("utf-8", "replace").splitlines()
     report = {"ffmpeg_version": version[0] if version else "unknown",
-              "probe_input_width": width,
+              "probe_input_width": input_width,
               "probe_max_error_px": round(worst, 4),
               "probe_mean_bias_px": [round(value, 4) for value in bias],
               "probe_limits_px": {"max_error": PROBE_MAX_ERROR_PX,
                                   "mean_bias": PROBE_MAX_BIAS_PX}}
     if worst > PROBE_MAX_ERROR_PX or max(map(abs, bias)) > PROBE_MAX_BIAS_PX:
-        raise ValueError(f"ffmpeg v360 convention differs from SplatRig's model "
+        raise ValueError(f"ffmpeg v360 reads {what} differently from SplatRig's model "
                          f"(max error {worst:.3f}, bias {bias[0]:.3f}/{bias[1]:.3f} input "
                          "pixels); refusing to convert")
     return report
+
+
+def probe_ffmpeg(ffmpeg: str = "ffmpeg") -> dict:
+    """Measure the installed v360 orientation and pixel-centre convention for
+    panoramas read through `equirect_input`."""
+    width, height = 512, 256
+    rays = (equirect_direction(u + 0.5, v + 0.5, width, height)
+            for v in range(height) for u in range(width))
+    worst, bias = resampling_error(ffmpeg, rays, width, height,
+                                   equirect_input(width, height), 2 * math.pi / width)
+    return probe_report(ffmpeg, worst, bias, width, "panoramas")
 
 
 def image_size(ffprobe: str, path: Path):
@@ -237,7 +277,14 @@ def image_size(ffprobe: str, path: Path):
 
 def panorama_views(source: Path, destination: Path, *, layout="cube", views_file=None,
                    size=1024, fov_deg=None, interp="lanczos", ffmpeg="ffmpeg",
-                   ffprobe="ffprobe") -> dict:
+                   ffprobe="ffprobe", video: Path | None = None) -> dict:
+    """Session of PINHOLE views from a session of panoramas.
+
+    With `video`, the MAX2 recording the panoramas were taken from, the pixels come
+    straight from its cube faces (panoramas.jsonl names each source_frame): one
+    resampling from what the camera recorded, where the panorama costs two with a
+    JPEG in between. The panoramas still say which instants to cut.
+    """
     source = source.resolve()
     views = load_views(None if views_file else layout, views_file)
     if fov_deg is None:
@@ -275,15 +322,26 @@ def panorama_views(source: Path, destination: Path, *, layout="cube", views_file
         ids.add(panorama_id)
         records.append({"id": panorama_id, "timestamp_ns": nanoseconds(record["timestamp_ns"]),
                         "path": local_file(source, record["image_path"]),
-                        "image_path": record["image_path"]})
+                        "image_path": record["image_path"],
+                        "source_frame": record.get("source_frame")})
     if not records:
         raise ValueError("No panoramas listed")
     for item in records:
-        width, height = image_size(ffprobe, item["path"])
+        width, height = item["size"] = image_size(ffprobe, item["path"])
         if width != 2 * height:
             raise ValueError(f"{item['image_path']}: equirectangular input must be 2:1, "
                              f"got {width}x{height}")
-    probe = probe_ffmpeg(ffmpeg)
+    if video is not None:
+        from .max2 import cut_views, probe_faces
+        numbers = {item["source_frame"]: item["id"] for item in records}
+        if len(numbers) != len(records) or not all(
+                isinstance(frame, int) and not isinstance(frame, bool) and frame >= 0
+                for frame in numbers):
+            raise ValueError("Cutting from the recording needs a distinct source_frame for "
+                             "every panorama")
+        probe = probe_faces(ffmpeg)
+    else:
+        probe = probe_ffmpeg(ffmpeg)
     cameras = [{"id": index, "name": view.name, "model": "PINHOLE", "width": size,
                 "height": size, "params": params,
                 "T_rig_camera": T_rig_sphere.compose(
@@ -306,7 +364,8 @@ def panorama_views(source: Path, destination: Path, *, layout="cube", views_file
             """One ffmpeg run per panorama; runs are independent, so several go at once."""
             labels = [f"[v{index}]" for index in range(len(views))]
             graph = f"[0:v]format=rgb24,split={len(views)}{''.join(labels)};" + ";".join(
-                f"{label}{view.ffmpeg_filter(size, fov_deg, interp)}[o{index}]"
+                f"{label}{view.ffmpeg_filter(size, fov_deg, interp, equirect_input(*item['size']))}"
+                f"[o{index}]"
                 for index, (label, view) in enumerate(zip(labels, views)))
             command = [ffmpeg, "-v", "error", "-nostdin", "-i", str(item["path"]),
                        "-filter_complex", graph]
@@ -319,10 +378,16 @@ def panorama_views(source: Path, destination: Path, *, layout="cube", views_file
             run_tool(command)
             return outputs
 
-        from concurrent.futures import ThreadPoolExecutor
-        workers = max(1, min(len(records), (os.cpu_count() or 2) // 2, 8))
-        with ThreadPoolExecutor(workers) as pool:
-            written = list(pool.map(cut, records))
+        if video is not None:
+            cut_views(video, root / "images", numbers, views, size=size, fov_deg=fov_deg,
+                      interp=interp, ffmpeg=ffmpeg, ffprobe=ffprobe)
+            written = [[f"images/{view.name}/{item['id']:08d}.png" for view in views]
+                       for item in records]
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            workers = max(1, min(len(records), (os.cpu_count() or 2) // 2, 8))
+            with ThreadPoolExecutor(workers) as pool:
+                written = list(pool.map(cut, records))
         for item, outputs in zip(records, written):
             for index, name in enumerate(outputs):
                 if png_size(root / name) != (size, size):
@@ -339,7 +404,10 @@ def panorama_views(source: Path, destination: Path, *, layout="cube", views_file
                             for view, side in zip(views, sides)],
                   "lens_baseline_m": baseline,
                   "frames": len(frames), "size": size, "fov_deg": fov_deg,
-                  "interp": interp, "rig_status": rig["status"],
+                  "interp": interp,
+                  "pixels_from": "cube faces of the recording" if video is not None
+                  else "panoramas",
+                  "rig_status": rig["status"],
                   "provisional": rig["status"] != "calibrated", **probe,
                   "not_modeled": [name for name in NOT_MODELED
                                   if name != "stitching_parallax" or not baseline

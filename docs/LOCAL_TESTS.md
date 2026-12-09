@@ -23,7 +23,8 @@ a COLMAP initialization dataset. It did not estimate the trajectory using SLAM.
 | COLMAP native reader | Read 8 registered images and 14,806 points |
 | Panorama views | Synthetic 2:1 panoramas → cube views; 48 frames from 6 cameras validated and exported |
 | Panorama geometry | Each view matched a direct render of the same scene; ±1° rotations never matched better |
-| ffmpeg convention probe | ffmpeg 6.1.1: 0.39 input pixels maximum error, −0.09/0.11 pixels mean bias |
+| ffmpeg convention probe, panoramas | ffmpeg 6.1.1: 0.02 input pixels maximum error, 0.00/0.00 pixels mean bias; 0.39 and −0.09/0.11 when read without the stated field, which is refused |
+| ffmpeg convention probe, MAX2 cube faces | ffmpeg 6.1.1: 0.02 face pixels maximum error with the border added; 1.73 without it, which is refused |
 | COLMAP native reader, panorama views | Read 6 cameras, 48 registered images and 14,806 points |
 | Physical Mid-360S, stationary 59.3 s | No frame/IMU gaps; clock `ptp_inferred` (boundary 0.9996, frame steps 0.9932) |
 | Live console with Mid-360S + MAX2 | LiDAR 10 Hz, IMU 200 Hz, clock `ptp_inferred`, MAX2 preview ~15 fps served; clean camera release on exit |

@@ -5,11 +5,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from splatrig.demo import create_panorama_demo, scene_hit
 from splatrig.geometry import Pose, rotate
-from splatrig.panorama import (PRESET_FOV, View, equirect_direction, lens_side, load_views,
-                               panorama_views, pinhole_params, probe_ffmpeg)
+from splatrig.panorama import (PRESET_FOV, View, equirect_direction, equirect_input,
+                               lens_side, load_views, panorama_views, pinhole_params,
+                               probe_ffmpeg)
 from splatrig.session import prepare, read_json, read_jsonl, write_json
 
 HAVE_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
@@ -103,8 +105,17 @@ class PanoramaConversionTests(unittest.TestCase):
 
     def test_probe_accepts_installed_ffmpeg(self):
         report = probe_ffmpeg()
-        self.assertLess(report["probe_max_error_px"], 0.6)
+        self.assertLess(report["probe_max_error_px"], 0.1)
         self.assertTrue(report["ffmpeg_version"].startswith("ffmpeg"))
+
+    def test_probe_refuses_a_panorama_read_edge_to_edge(self):
+        # Without the stated field v360 takes the outermost pixel centres for the
+        # edges: up to half a pixel off, which the probe must not let through.
+        self.assertEqual(equirect_input(7680, 3840),
+                         "input=e:ih_fov=359.953125:iv_fov=179.953125")
+        with mock.patch("splatrig.panorama.equirect_input", lambda width, height: "input=e"):
+            with self.assertRaisesRegex(ValueError, "reads panoramas differently"):
+                probe_ffmpeg()
 
     def test_views_match_direct_renders_of_the_same_scene(self):
         size = 64
