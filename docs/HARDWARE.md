@@ -524,7 +524,9 @@ trajectory are excluded and counted in `assembly.json`.
 5888×1920 MAX2 tracks (LEFT/FRONT/RIGHT and DOWN/BACK/TOP; the 64 px lens overlap
 at each split face midline is cut) and converts every Nth original frame to an
 equirectangular image. Timestamps come from packet PTS as integer media-time ns.
-The hard cut leaves visible stitching parallax for near objects.
+The hard cut leaves visible stitching parallax for near objects. Each row of faces
+gets the 2 px border ffmpeg's reader expects (see "Views cut from the cube faces"
+below).
 
 First run (stationary desk, 21 s): no LiDAR gaps, 179 GLIM poses, 39 panoramas of
 which 33 fell inside the trajectory, 198 cube views and a provisional COLMAP model,
@@ -536,8 +538,10 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
 - **Speed.** `process.json` records the seconds of each stage
   (`seconds_by_stage`). Several stages run on several cores with the same
   output:
-  - Views: one ffmpeg per panorama, several at once. Sampled images were
-    byte-identical to the sequential run.
+  - Views from panoramas: one ffmpeg per panorama, several at once. Sampled images
+    were byte-identical to the sequential run. `process-capture` has since cut
+    its views from the recording in one ffmpeg pass (see "Views cut from the cube
+    faces" below).
   - LiDAR voxel map: the point log is split by record and merged in order.
     Voxels, order, counts, colours and closest-return times were identical; centroids
     differed by 3e-15 m.
@@ -646,6 +650,96 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
   - Panoramas are decoded at 7680 px (`--width`), the MAX2's full ~21 px/degree;
     the previous 3840 px halved it. Views are 1600 px (`--size`).
   - `--layout cube-no-down` (five 90° cube views) and `cube` remain available.
+- **Views cut from the cube faces, read where the pixels are.** Two reading errors
+  moved what every view showed, and the panorama in between softened it.
+  - The camera's cube faces have no border: pixels either side of a face edge
+    continue each other. Across the edge between the front and top faces the two
+    edge rows differ least, and every row further in differs more. ffmpeg's v360
+    reads the layout video sites use, where each row of faces has 2 px of border
+    on its outer sides. Read as recorded, each face came out 0.2% too small across
+    the rows and 0.07% along them, and what a view showed jumped by 4 face pixels
+    where it crossed between a face of one row and a face of the other: front to
+    top, and back to either side. In the 1600 px views that was up to 2 px at the
+    borders of every view and a step of 3 px through `front-up`, `back-left` and
+    `back-right`, five degrees from their centres. `max2.py` now adds the border,
+    filled from the nearest pixel, with chroma brought to full resolution first so
+    that every plane gets the same.
+  - v360 also reads a panorama as if its outermost pixel centres were the edges of
+    the field ([data format](FORMAT.md#equirectangular-panoramas)). At 7680 px
+    that put a step of 0.8 px down the middle of `back` and `back-up`. The input
+    field is now stated one pixel short.
+  - Measured with full-size images whose pixels encode their own position: with
+    both corrections v360 reads within 0.04 px of the model from faces to
+    panorama and faces to view (checked on the front face) and from panorama to
+    view. Both conventions are probed before each conversion and a reader that
+    differs is refused.
+  - `process-capture` cuts its views straight from the cube faces
+    (`panorama-views.json`: `pixels_from`): one Lanczos resampling of what the
+    camera recorded. Before, the faces were resampled linearly into the panorama,
+    saved as JPEG and resampled again. Panoramas are still written; point colours
+    and people masks use them.
+  - Console capture of 2026-12-03 11:58 at 68 positions, the same video frames in
+    each column. Poses were refined again for each set of pictures. Trained on
+    every other position, 7,000 iterations, twice, the same 39 views held out:
+
+    | | As before | Cut from the faces, read as before | Cut from the faces, border added |
+    |---|---|---|---|
+    | Photo sharpness (variance of the Laplacian) | 54.6 | 82.7 | 82.7 |
+    | Render sharpness | 45.4 | 60.3 | 61.0 |
+    | COLMAP reprojection error | 0.975 px | 0.987 px | 0.940 px |
+    | PSNR | 30.90, 30.87 | 30.63, 30.57 | 31.03, 31.05 |
+    | PSNR after the trainer's alignment | 32.13, 32.10 | 32.00, 31.92 | 31.94, 31.95 |
+    | LPIPS | 0.206 | 0.224 | 0.215 |
+    | PSNR, photo and render blurred alike (σ 1.5 px), no masks | 27.90, 27.89 | 27.92, 27.85 | 28.07, 28.10 |
+
+    - Each column is scored against its own photos, and sharper photos are harder
+      to match: cutting from the faces alone lowered PSNR by 0.29 dB and raised
+      LPIPS while the renders became a third sharper. Blurred alike, the first two
+      columns score the same.
+    - The border is the step from the second column to the third, on equally
+      sharp photos: +0.44 dB, and the trainer's alignment of held-out views then
+      gains 0.91 dB where it gained 1.36.
+    - By view, from the first column to the third: `back-left` +1.15 dB, `back-up`
+      +0.71, `back-right` +0.27, `front` −0.63, `front-right` −0.34, the others
+      within 0.1 (about five views each, standard error 0.33 dB). PSNR rose in 18
+      of the 39 views.
+    - No held-out view has clearly more render edges without a photo edge or more
+      badly matched area than before; one has less.
+    - LPIPS against the sharper photos stays above the first column's. Whether
+      more iterations close that is not measured.
+  - End to end on the two console captures of 2026-12-03, with the options of the
+    position-density trial above (68 and 78 positions, every other one trained,
+    7,000 iterations twice, the same held-out views before and after). People
+    masks and poses come out of each run, so they differ slightly between the
+    columns of a capture:
+
+    | | 11:58 before | 11:58 after | 13:17 before | 13:17 after |
+    |---|---|---|---|---|
+    | Held-out views | 39 | 39 | 45 | 45 |
+    | Photo sharpness | 54.6 | 82.7 | 55.1 | 84.2 |
+    | Render sharpness | 45.4 | 60.7 | 42.5 | 57.6 |
+    | COLMAP reprojection error | 0.973 px | 0.944 px | 1.012 px | 0.989 px |
+    | PSNR | 30.86, 30.88 | 30.90, 30.91 | 30.92, 30.94 | 31.19, 31.20 |
+    | PSNR after the trainer's alignment | 32.05, 32.07 | 31.79, 31.79 | 32.14, 32.16 | 32.06, 32.06 |
+    | LPIPS | 0.205 | 0.214 | 0.215 | 0.224 |
+    | PSNR, blurred alike (σ 1.5 px), no masks | 27.97, 27.92 | 28.02, 28.06 | 30.48, 30.50 | 30.89, 30.87 |
+    | Cutting views | 38 s | 20 s | 43 s | 24 s |
+
+    - PSNR rose in 21 of 39 and 28 of 45 views. The `front` view scored lower on
+      both captures (−0.58 and −0.42 dB, about five views each); why is not
+      established.
+    - Processing the 13:17 capture took 396 s against 439 s. Cutting views and
+      COLMAP (177 s against 208 s) were faster; writing the panoramas with full
+      chroma and colouring points from them took 6 s more. The 11:58 run shared
+      the GPU with a training, so its total is not compared.
+    - Every held-out view was compared before and after. Two `back-left` views of
+      the 13:17 capture have more render edges without a photo edge; in both the
+      difference lies inside the masked operator, which is not trained. No other
+      view has clearly more of them or more badly matched area.
+    - Along an edge between faces of the two video tracks a faint step in tone
+      remains at 5× magnification; the picture lines up across it.
+  - Measurements elsewhere in this document that predate this were made on
+    pictures read the old way.
 - **One centre per lens.** The two lenses are 34 mm apart, so the front views and
   the back views are not taken from the same point.
   - Where the number comes from: the recording's factory calibration, GPMF `SHFZ`

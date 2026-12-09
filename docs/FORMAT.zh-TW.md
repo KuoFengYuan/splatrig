@@ -118,13 +118,19 @@ T_rig_camera = T_rig_sphere · (0, 0, ±lens_baseline_m / 2) · R_sphere_view
 front、back 或 both。沒有這個欄位時，所有視角都在原點。
 
 像素重取樣由 ffmpeg 的 v360 濾鏡執行，輸入會先轉為 8-bit RGB；ffmpeg 6.1
-的 16-bit 雙線性內插在全白處會溢位。每次轉換前，SplatRig 會重取樣一張以像素
-值編碼自身光線方向的全景圖；若安裝的 ffmpeg 最大誤差超過 0.6 個輸入像素，
-或平均偏差超過 0.25 像素，就拒絕轉換。`panorama-views.json` 記錄 ffmpeg 版本
-與探測結果。同一張全景的所有視角共用其時間戳。rolling shutter、各視角曝光時間、
-鏡頭遮罩及隨時間變化的防震均未建模，也不解碼原始 .360／EAC 影片。拼接視差只由上述
-的鏡頭間距處理，且僅限完全落在單一鏡頭內的視角；`panorama-views.json` 的
-`not_modeled` 列出該次轉換實際未建模的項目。
+的 16-bit 雙線性內插在全白處會溢位。全景圖的像素中心位於 +0.5：第 0 欄涵蓋最前面
+的 360/寬度 度。v360 寫出全景圖時採用這個慣例，讀取時卻把第一個與最後一個像素中心
+當成視野的邊緣，視角看到的內容因此最多偏移半個全景像素，在正後方與兩極附近最大，
+而且正後方兩側的方向相反。SplatRig 因此把輸入視野標示為比 360×180 度少一個像素，
+讓每個像素中心回到正確位置。每次轉換前，SplatRig 會重取樣一張以像素值編碼自身
+光線方向的全景圖；若安裝的 ffmpeg 最大誤差超過 0.1 個輸入像素，或平均偏差超過
+0.05 像素，就拒絕轉換。`panorama-views.json` 記錄 ffmpeg 版本與探測結果。同一張
+全景的所有視角共用其時間戳。rolling shutter、各視角曝光時間、鏡頭遮罩及隨時間變化
+的防震均未建模。`splatrig panorama-views` 不解碼原始 .360／EAC 影片；
+`process-capture` 則直接從錄影的立方體面切出視角（見[硬體整合](HARDWARE.zh-TW.md)），
+此時 `panorama-views.json` 記為 `"pixels_from": "cube faces of the recording"`。
+拼接視差只由上述的鏡頭間距處理，且僅限完全落在單一鏡頭內的視角；
+`panorama-views.json` 的 `not_modeled` 列出該次轉換實際未建模的項目。
 
 ## 時間
 

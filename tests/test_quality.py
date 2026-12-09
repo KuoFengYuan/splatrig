@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from splatrig.demo import png_bytes
 from splatrig.geometry import Pose, Trajectory
@@ -307,6 +308,100 @@ class LayoutAndExtractTests(unittest.TestCase):
             self.assertIn('"source_frame":4', records[1])
             with self.assertRaisesRegex(ValueError, "Frame indices"):
                 extract(video, base / "bad", frames=[6], width=256)
+
+    @unittest.skipUnless(HAVE_FFMPEG, "ffmpeg and ffprobe are required")
+    def test_face_reader_is_probed_and_refused_without_the_border(self):
+        from splatrig import max2
+        self.assertLess(max2.probe_faces()["probe_max_error_px"], 0.1)
+        with mock.patch.object(max2, "BORDER", 0):
+            with self.assertRaisesRegex(ValueError, "reads cube faces differently"):
+                max2.probe_faces()
+        self.assertEqual(max2.full_chroma("yuvj420p"), "yuvj444p")
+        self.assertEqual(max2.full_chroma("yuv420p10le"), "yuv444p10le")
+        with self.assertRaisesRegex(ValueError, "pixel format"):
+            max2.full_chroma("gray")
+
+    @unittest.skipUnless(HAVE_FFMPEG, "ffmpeg and ffprobe are required")
+    def test_views_cut_from_the_recording_show_the_pixels_the_model_names(self):
+        from splatrig import max2
+        from splatrig.demo import create_panorama_demo
+        from splatrig.panorama import panorama_views
+        from splatrig.session import read_jsonl, write_jsonl
+        face, select = max2.FACE, "eq(n\\,1)"
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            video = base / "waves.360"
+            waves = ("nullsrc=size=5888x1920:rate=30:duration=0.1,format=gray,"
+                     "geq=lum='128+50*sin(X/3)+50*sin(Y/2.3)'")
+            flat = "color=c=gray:size=5888x1920:rate=30:duration=0.1"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", waves, "-f", "lavfi",
+                            "-i", flat, "-map", "0:v", "-map", "1:v", "-c:v", "mpeg4",
+                            "-q:v", "3", "-pix_fmt", "yuv420p", "-f", "mp4", str(video)],
+                           check=True)
+
+            def gray(arguments, size=64):
+                pixels = subprocess.run(
+                    ["ffmpeg", "-v", "error", *arguments, "-frames:v", "1", "-pix_fmt", "gray",
+                     "-f", "rawvideo", "pipe:1"], capture_output=True, check=True).stdout
+                self.assertEqual(len(pixels), size * size)
+                return pixels
+
+            # The layout v360 is given: the faces as recorded, inside a repeated border.
+            width = 3 * face + 2 * max2.BORDER
+            graph = max2.faces_graph("yuv420p", select)
+            front = gray(["-i", str(video), "-filter_complex", f"{graph};[eac]crop=64:64:"
+                          f"{max2.BORDER + face + 700}:{max2.BORDER + 500}[o]", "-map", "[o]"])
+            recorded = gray(["-i", str(video), "-filter_complex", f"[0:v:0]select='{select}',"
+                             f"format=gray,crop=64:64:{face + max2.OVERLAP + 700}:500[o]",
+                             "-map", "[o]"])
+            self.assertEqual(front, recorded)
+            corner = gray(["-i", str(video), "-filter_complex",  # one face pixel, repeated
+                           f"{graph};[eac]crop=3:3:{width - 3}:0[o]", "-map", "[o]"], 3)
+            self.assertEqual(len(set(corner)), 1)
+
+            # A narrow view 30 degrees up is the front face a third of the way from its
+            # centre to its top edge, where a reader expecting another border is 1.3
+            # pixels off. One face pixel is one view pixel here; the face is 1/cos(30)
+            # wider across.
+            def offsets(border):
+                with mock.patch.object(max2, "BORDER", border):
+                    images = base / f"cut-{border}"
+                    (images / "up").mkdir(parents=True)
+                    max2.cut_views(video, images, {1: 7}, [View("up", 0, 30)], size=64,
+                                   fov_deg=3.0)
+                view = gray(["-i", str(images / "up/00000007.png")])
+                errors = {}
+                for dy in (-2, -1, 0, 1, 2):
+                    crop = (f"[0:v:0]select='{select}',format=gray,crop=74:64:"
+                            f"{face + max2.OVERLAP + face // 2 - 37}:{face // 2 - 640 - 32 + dy},"
+                            "scale=64:64:flags=bicubic[o]")
+                    reference = gray(["-i", str(video), "-filter_complex", crop, "-map", "[o]"])
+                    errors[dy] = sum(abs(a - b) for a, b in zip(view, reference))
+                return min(errors, key=errors.get)
+            self.assertEqual(offsets(max2.BORDER), 0)
+            self.assertNotEqual(offsets(0), 0)
+
+            # The same cutter behind panorama_views: pictures are named by panorama.
+            capture = base / "capture"
+            create_panorama_demo(capture, count=2, width=512)
+            records = list(read_jsonl(capture / "panoramas.jsonl"))
+            with self.assertRaisesRegex(ValueError, "source_frame"):
+                panorama_views(capture, base / "unnamed", size=16, video=video)
+            (capture / "panoramas.jsonl").unlink()
+            write_jsonl(capture / "panoramas.jsonl",
+                        [{**record, "source_frame": frame}
+                         for record, frame in zip(records, (2, 0))])
+            report = panorama_views(capture, base / "views", size=16, video=video)
+            self.assertEqual(report["pixels_from"], "cube faces of the recording")
+            self.assertEqual(report["probe_input_width"], 388)
+            frames = list(read_jsonl(base / "views/frames.jsonl"))
+            self.assertEqual(len(frames), 12)
+            self.assertTrue(all((base / "views" / frame["image_path"]).is_file()
+                                for frame in frames))
+            self.assertEqual(sorted(path.name for path in (base / "views/images/front").iterdir()),
+                             [f"{record['id']:08d}.png" for record in records])
+            plain = panorama_views(capture, base / "plain", size=16)
+            self.assertEqual(plain["pixels_from"], "panoramas")
 
 
 if __name__ == "__main__":

@@ -127,13 +127,22 @@ lenses and stays at the origin. `panorama-views.json` names each view's `lens`
 as front, back or both. Without the field every view sits at the origin.
 
 ffmpeg's v360 filter resamples pixels after converting input to 8-bit RGB;
-ffmpeg 6.1 overflows 16-bit bilinear samples at full white. Before each run,
-SplatRig resamples a panorama whose pixels encode their own ray direction and
-refuses to convert if the installed ffmpeg exceeds 0.6 input pixels of maximum
-error or 0.25 pixels of mean bias. `panorama-views.json` records the ffmpeg version
-and probe result. All views share their panorama's timestamp. Rolling shutter,
-per-view exposure time, lens masks and time-varying stabilization are not
-modeled, and original .360/EAC media is not decoded. Stitching parallax is
+ffmpeg 6.1 overflows 16-bit bilinear samples at full white. A panorama's pixel
+centres sit at +0.5: column 0 spans the first 360/width degrees. v360 writes
+panoramas that way but reads them as if the first and last pixel centres were the
+edges of the field, which moves what a view shows by up to half a panorama pixel,
+most at the back and near the poles and in opposite directions either side of the
+back. SplatRig therefore states the input field as one pixel short of 360 by 180
+degrees, which puts every centre where it belongs. Before each run it resamples a
+panorama whose pixels encode their own ray direction and refuses to convert if
+the installed ffmpeg exceeds 0.1 input pixels of maximum error or 0.05 pixels of
+mean bias. `panorama-views.json` records the ffmpeg version and probe result. All
+views share their panorama's timestamp. Rolling shutter, per-view exposure time,
+lens masks and time-varying stabilization are not modeled. `splatrig
+panorama-views` does not decode original .360/EAC media; `process-capture` cuts
+its views from the recording's cube faces (see
+[hardware integration](HARDWARE.md)) and `panorama-views.json` then says
+`"pixels_from": "cube faces of the recording"`. Stitching parallax is
 modeled only by the lens baseline above, for views inside one lens;
 `not_modeled` in `panorama-views.json` lists what applies to a conversion.
 
