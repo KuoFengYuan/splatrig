@@ -2,77 +2,66 @@
 
 [English](DEPTH.md) | **繁體中文**
 
-深度監督與留出位置預設關閉。請保留原始資料集以便比較。網格深度使用最新的已定位相機位姿，
-搭配相符的工作階段或匯出的 LiDAR 地圖，並保留校正狀態。獨立網格是另一項輸出。
-兩條路徑的差異見[系統架構](ARCHITECTURE.zh-TW.md#網格的兩種用途)。
+深度監督與留出位置預設關閉。[獨立網格](ARCHITECTURE.zh-TW.md#網格的兩種用途)不會產生訓練用深度圖。
 
 ## 比較兩次訓練
 
-在專案的虛擬環境安裝選用的 CPU 幾何處理套件。ROS 啟動程式會尋找 `.venv/bin/python`。
-若要使用其他 Python，在 `~/.config/splatrig/env` 設定 `SPLATRIG_MESH_PYTHON`。
-離線核心和原有的點雲投影功能不需安裝這些套件。
-
-```sh
-python3 -m venv .venv  # 建立新環境時才需要
-.venv/bin/python -m pip install -e '.[mesh]'
-```
-
-在掃描的 **Training settings** 裡把 **Origin** 維持在 **as scanned**。
-將 **Hold out every Nth position** 設為 5，**Score every Nth photo** 設為 1。
-第一次訓練把 **LiDAR depth** 設為 **off**，第二次選 **build mesh** 再按 **Train again**。
-比較兩個場景資料夾的報告。介面會顯示最新一份。等效指令使用同一份輸入和兩個新輸出目錄。
+使用同一份資料集，至少要有五個不同的正整數 `capture_id`。
+先設定 [LichtFeld Studio 和建面環境](HARDWARE.zh-TW.md#選用工具)。
 
 ```sh
 tools/splatrig-ros train runs/scan/dataset --holdout-every 5 --output runs/control
 tools/splatrig-ros train runs/scan/dataset --holdout-every 5 --depth-mode mesh --output runs/mesh
 ```
 
-程式將 `capture_id` 去重排序，留出第 5、10、15 個位置，依此類推。這些位置的所有已註冊視角
-都會從訓練用的相機模型、照片、遮罩和深度資料夾排除。初始地圖、點雲顏色與相機位姿仍可能用到
-整段掃描。這樣測的是 **3DGS 訓練階段**沒看過的視角。鄰近位置或回訪時可能拍到相似的畫面。
+比對兩份 `evaluation/photos.csv` 中相同的照片，檢查漏評、邊緣和反光。
+PSNR、SSIM 越高且 LPIPS 越低，表示渲染越接近原圖。
 
-- 留出間隔設為 0 會用全部照片訓練。其他可用值為 2 到 1000，且不能超過位置數。
-  每個視角都需要正整數的拍攝編號。
-- `--score-every` 控制訓練後對待評照片的取樣間隔。設為 0 會略過評分並保留分組。
-  場景尚無報告時可執行 `splatrig evaluate runs/mesh`，會重用 `train.json` 內的分組，
-  並核對相機、影像清單和位姿資料。若要在評分成功後取代已有報告，加上 `--replace`。
-- 比較兩份 `evaluation/photos.csv` 中相同的照片，檢查有無漏評。PSNR、SSIM 越高和 LPIPS
-  越低代表越接近原圖。也要看細邊、反光與物體缺漏。加深度仍可能讓畫質降低。
-- 加上 `--keep-project` 會一併保留訓練時篩選過的 `input/` 目錄。請保留原始資料集，
-  訓練器要求重新指定資料時選這個篩選後的目錄。
+依編號排序後，留出第 5、10 等位置的全部視角。這些視角不參與訓練，
+初始地圖、點雲顏色和位姿仍可能用到整段掃描。
+
+<details>
+<summary>控制台設定與留出間隔</summary>
+
+- 在 **Training settings** 將 **Origin** 保持 **as scanned**，每五個位置留出一個，評估所有符合條件的照片。
+- 第一次把 **LiDAR depth** 設為 **off**，第二次選 **build mesh** 再按 **Train again**。
+- `--holdout-every` 可設 0 或 2–1000，不能超過位置數。
+- `--keep-project` 可保留篩選後的 `input/`。請保留原資料集以便[重新評分](USAGE.zh-TW.md#訓練與評估)。
+
+</details>
 
 ## 只產生一次深度圖
 
-若要重複訓練，可先製作新的資料集，在介面選 **use dataset** 或用指令列的
-`--depth-mode dataset`。先完成位姿微調再加深度圖。對已有深度圖的 SplatRig 資料集執行
-`refine-poses`，會用更新後的相機位姿在新副本中重算深度。`add-depth` 不加 `--mesh-depth` 時
-沿用原本的點雲投影。
+先完成位姿微調，再用 `--depth-mode dataset` 重用深度圖。
+`add-depth` 預設投影點雲，加上 `--mesh-depth` 可改用網格光線投射。
 
 ```sh
 .venv/bin/splatrig add-depth runs/scan/dataset --mesh-depth --output runs/with-depth
 tools/splatrig-ros train runs/with-depth --depth-mode dataset --holdout-every 5 --output runs/reuse
 ```
 
-`process-capture --mesh-depth` 也會在位姿微調後產生這些檔案。自動設定的 Poisson 八元樹深度取決於地圖範圍與取樣間距。單用點雲時為 5 至 11，有細部樣本時
-最高為 12。也可用 `--poisson-depth` 指定 5 至 12。調高會增加記憶體需求，無法還原缺測資料。
+`process-capture --mesh-depth` 會在位姿微調後產生深度圖。
+`refine-poses` 會在新副本中用更新的相機位姿重算已有深度。
 
 ## 以逐筆計時的回波重建
 
-標準處理結果含 `dataset/`、`session/` 和 `process.json`。網格訓練與 `add-depth`
-會自動尋找同一組二進位工作階段，處理掃描時則直接傳入。若資料集已搬離原目錄，
-可在 `add-depth` 指定對應工作階段。程式會檢查位姿版本、時鐘、筆數和匯出點雲的空間吻合度，
-不符即停止。只有資料集時沿用體素點雲，將法向量朝向最近的拍攝中心，報告標示 `visibility: null`。
+保留相鄰的 `dataset/`、`session/` 和 `process.json` 即可自動配對。
+資料集搬移後可指定 `--session`，配對錯誤會停止。沒有工作階段時改用匯出地圖和相機中心，
+報告顯示 `visibility: null`。
 
 ```sh
 .venv/bin/splatrig add-depth runs/scan/dataset --mesh-depth --session runs/scan/session --output runs/verified
 .venv/bin/splatrig build-surface runs/scan/session --voxel 0.03 --output runs/surface
 ```
 
-`build-surface` 也接受只有 LiDAR 的工作階段，需依[資料格式](FORMAT.zh-TW.md)
-提供 `capture-meta.json`、`clock.json`、`rig.json`、`trajectory.jsonl` 和 `points.bin`。
-不需相機項目或影像。組裝時請先將回波限在軌跡時間內。輸出有 `surface.ply`、建面取樣點
-`points.ply` 和包含校正狀態的 `surface-report.json`。視線檢查上限為 5 億格，
-光索引最多就需 2 GB，另需記憶體存放點、八元樹與三角形。超出時可加大基礎體素重新執行。
+[獨立 LiDAR 建面](USAGE.zh-TW.md#建立-lidar-網格)無需照片。網格索引最高可占 2 GB，
+超過 5 億格時請加大 `--voxel`。
+
+<details>
+<summary>可見性、取樣與補洞規則</summary>
+
+Poisson 八元樹深度預設依地圖取 5–11，細部樣本可達 12。
+`--poisson-depth` 可指定 5–12。層數越多越耗記憶體。
 
 1. 按每筆回波的時間套用內插後的設備位姿和 LiDAR 外參。以半秒為一個時段，
    分別統計每格收到回波與遭雷射穿過的時段數。格寬為 1.5 個體素，最小 4 公分。
@@ -86,15 +75,19 @@ tools/splatrig-ros train runs/with-depth --depth-mode dataset --holdout-every 5 
 4. 只修補周長不超過十個體素、半徑不超過兩個體素且接近平面的簡單內環。
    排除折疊或中心缺乏量測支持的區域。大缺口保留，新增面不提供訓練深度。
 
+</details>
+
 ### 精修獨立網格
 
 ```sh
 .venv/bin/splatrig build-surface runs/scan/session --optimize --output runs/refined
 ```
 
-這個選項沿用同一版位姿、設備外參與時鐘，建面期間會保留每筆光線及時間，需要更多記憶體。
-可在另一個資料夾執行一般的 `build-surface` 來比較。這個步驟不會變更相機深度圖，
-也不會為既有資料集套用新軌跡。
+精修固定位姿、外參和時鐘，並將光束保留在記憶體。比較 `surface-report.json` 的
+`optimization`、`rejected_patches` 和 `filled_holes`，再目視檢查開口與反射。
+
+<details>
+<summary>刪面、頂點位移與補面條件</summary>
 
 - 邊界三角面若有至少三束光線提早超過 1.5 個體素撞到，時間跨度至少 200 毫秒，
   且第二個交點都在量測距離的一個體素內，才考慮移除。只要有第一個交點在量測距離的
@@ -104,19 +97,12 @@ tools/splatrig-ros train runs/with-depth --depth-mode dataset --holdout-every 5 
 - 擬合後，補面需要至少三筆距離差在三分之二個體素內的回波，時間跨度至少 200 毫秒。
   只要有一束光線提前超過一個體素穿過補面，就放棄該補面。同一束光線可檢查多處補面。
 
-`surface-report.json` 的 `optimization`、`rejected_patches` 和 `filled_holes`
-記錄依輸入光線做出的幾何調整。反射、未掃到的表面和真實開口仍需要人工檢查。
+</details>
 
 ### 相機深度可信度
 
-深度圖只檢查第一個交點，整個三角形都要在可信樣本的兩個體素範圍內。
-有多個時段時，可信格至少要有兩個回波時段，穿過時段數不得高於回波時段數的三分之一。
-入射角餘弦絕對值至少 0.15，相機 Z 大於 0.3 且不超過 40 公尺。
-相鄰深度差超過兩個體素或較近深度 2% 兩者中的較大值時，兩側像素都排除。
-原有的人物和設備遮罩也會套用。
-
-輸出位於資料集內。若在訓練時選 **build mesh**，則在 `splat/geometry/`。
-請為原圖尺寸的 PNG 預留額外磁碟空間。
+深度圖位於資料集內。訓練時才建面則在 `splat/geometry/`。
+`--depth-weight` 預設為 0.05，覆蓋率計入留出視角。
 
 | 檔案 | 內容 |
 | --- | --- |
@@ -125,14 +111,19 @@ tools/splatrig-ros train runs/with-depth --depth-mode dataset --holdout-every 5 
 | `depth-confidence/<影像檔名>` | 二值有效性遮罩，採用的深度為 255，其他為 0 |
 | `depth-report.json` | 位姿版本、門檻、三角形數、每個視角的命中率與有效比例，以及無深度的視角 |
 
-兩種深度模式都只將訓練影像對應的公釐 PNG 轉成單通道公尺 float32 TIFF，
-存放在 `input/depths/`。原始值 2000 轉為 2.0，零仍表示無效。這避免訓練器將整數影像正規化。
-暫存副本每個訓練像素需 4 位元組。自動深度生成已關閉，RGB 遮罩不變。
-覆蓋率統計所有已註冊視角，包含留出的視角。
+訓練只轉換訓練照片對應的深度圖，存成以公尺為單位的 float32 TIFF，放在 `input/depths/`。
+每像素需 4 位元組，0 仍表示無效。格式見 `train.json` 的 `training_depth`，舊場景需重新訓練才能套用。
 
-啟用深度時，**Depth weight**（`--depth-weight`）預設為 0.05，以降低不一致量測的影響。
-請用同一組留出影像與關閉深度的訓練結果比較。`train.json` 的 `training_depth` 記錄轉換後的格式和單位。
-舊模型需重新訓練才會套用轉換。
+<details>
+<summary>光線交點與有效門檻</summary>
+
+深度圖只檢查第一個交點，整個三角形都要在可信樣本的兩個體素範圍內。
+有多個時段時，可信格至少要有兩個回波時段，穿過時段數不得高於回波時段數的三分之一。
+入射角餘弦絕對值至少 0.15，相機 Z 大於 0.3 且不超過 40 公尺。
+相鄰深度差超過兩個體素或較近深度 2% 兩者中的較大值時，兩側像素都排除。
+原有的人物和設備遮罩也會套用。
+
+</details>
 
 ## 量測投影誤差
 
@@ -151,6 +142,9 @@ tools/splatrig-ros train runs/with-depth --depth-mode dataset --holdout-every 5 
 
 ## 重播前選用 IMU 插值
 
+<details>
+<summary>Python API、單位與軌跡條件</summary>
+
 若軌跡追蹤的是 IMU 座標系，可用 `splatrig.deskew.imu_intervals` 在原始位姿之間，
 依 IMU 時間戳加入位姿。這個函式需要 mesh 選用套件。兩組資料必須共用參考時鐘，
 陀螺儀單位為 rad/s，比力單位須按記錄指定為 `g` 或 `m/s^2`。若 IMU 資料未涵蓋完整
@@ -168,3 +162,5 @@ timestamps_ns, xyz, wxyz = imu_intervals(
 函式會積分機體角速度與比力，將兩端的修正量分配到區間內，原有位姿保持不變。
 單靠這一步無法消除重訪同一區域時的漂移。請寫入新版本，保留校正與時鐘狀態，
 並使用同一新版本重算地圖及所有照片位姿後再建網格。標準處理指令仍沿用現有插值方式。
+
+</details>

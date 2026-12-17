@@ -80,7 +80,10 @@ must be removed or explicitly modeled before using it.
 `splatrig panorama-views` converts a panorama source into an ordinary schema 1
 capture with fixed PINHOLE views. The source keeps the usual metadata, clock,
 trajectory and points, has no frames.jsonl, and declares an empty camera list and
-a panorama entry in `rig.json`:
+a panorama entry in `rig.json`.
+
+<details>
+<summary>Panorama schema, lens centres and pixel conventions</summary>
 
 ```json
 {
@@ -149,6 +152,8 @@ its views from the recording's cube faces (see
 `"pixels_from": "cube faces of the recording"`. Stitching parallax is
 modeled only by the lens baseline above, for views inside one lens;
 `not_modeled` in `panorama-views.json` lists what applies to a conversion.
+
+</details>
 
 ## Time
 
@@ -246,6 +251,9 @@ caller supplies `(kind, receive_ns, payload)` in arrival order, `kind` being
 `point` or `imu`; a phone app's capture bundle is read this way by its own server
 tool. Nothing in this path imports ROS.
 
+<details>
+<summary>Packet layout, clock status and loss handling</summary>
+
 - Point datagrams are gathered into 100 ms frames as the driver publishes them:
   per-point time = the datagram's timestamp + index × (time interval ÷ points),
   coordinates in meters from the Cartesian 32-bit (mm) or 16-bit (cm) layout.
@@ -272,42 +280,22 @@ Checked on one phone-recorded walking scan of a Mid-360S (24 s, no datagram lost
 odometry poses, the points form the sharpest map at the recorded timestamps, and a
 50 ms shift either way spreads it over a third more voxels. That timing comparison used the phone trajectory alone.
 
+</details>
+
 ## Outputs and limits
 
-`replay` writes `points.ply`, `image-poses.jsonl`, `report.json` and
-`preview.html`. Its `source_image_path` is relative to the session. `export`
-copies images and writes COLMAP text and binary models under `sparse/0/`.
-The pose log adds `image_path` relative to the dataset and keeps the source
-path. This log stores camera-to-world poses. COLMAP stores world-to-camera
-poses. The world-up axis stays unchanged.
+| Output | Convention |
+| --- | --- |
+| `replay` | `points.ply`, `image-poses.jsonl`, `report.json` and `preview.html` with up to 20,000 samples |
+| `export` | Copies images and writes [COLMAP](https://colmap.github.io/format.html) text and binary models under `sparse/0/`. The LiDAR seed has empty tracks and POINTS2D arrays. |
+| Image poses | Camera-to-world in JSONL, world-to-camera in COLMAP. `source_image_path` is relative to the session, `image_path` to the dataset. |
+| COLMAP refinement | `pose_source: colmap_rig_sfm_aligned_to_lidar`. Keeps registered views and combines COLMAP and LiDAR points in the LiDAR world. `--no-refine` keeps LiDAR poses. |
+| Colours and masks | Panorama colours and 8-bit masks at photo resolution. 0 ignores a pixel, 255 uses it. Disable with `--no-colors` and `--no-masks`. |
+| [Depth](DEPTH.md) | `--depth` projects points. `--mesh-depth` casts rays. Both write 16-bit PNG camera Z in millimetres to `depths/`. Zero is invalid. |
 
-The initial LiDAR seed has empty observation tracks and empty image POINTS2D
-arrays. Bundle adjustment needs feature correspondences. The report records
-the seed type and the provisional and synthetic flags.
-See the [COLMAP format](https://colmap.github.io/format.html).
-
-Replay loads trajectory and image records into memory and stops if it exceeds
-the occupied-voxel budget. The preview embeds up to 20,000 sampled points.
-During `process-capture`, a budget exception triggers a retry at 0.05 m.
-Check `steps.voxel_fallback` in `process.json` if the map spacing changed.
-
-By default, `process-capture` samples panorama colours and creates rig and
-operator masks. `--no-colors` keeps grey LiDAR points and `--no-masks` skips
-mask generation. `masks/<image>` is an 8-bit grayscale image at photo resolution,
-with 0 for ignored pixels and 255 for usable pixels. See
-[dataset quality steps](HARDWARE.md#dataset-quality-steps).
-
-With successful COLMAP refinement, `sparse/0/` contains the registered views
-and a combined COLMAP and LiDAR point set. `image-poses.jsonl` also omits
-unregistered views and records `pose_source: colmap_rig_sfm_aligned_to_lidar`.
-The solution stays in the LiDAR world frame. Use `--no-refine` during processing
-to keep the LiDAR poses. `refine-poses` can refine a separate copy later.
-
-`--depth` projects the voxel map as discs in a z-buffer. `--mesh-depth` casts
-camera rays at a reconstructed surface. Both store `depths/<image>` as 16-bit
-PNG at photo resolution, with camera Z in millimetres and 0 for invalid depth.
-Mesh depth also writes `surface.ply` and binary `depth-confidence/` images.
-See the [depth guide](DEPTH.md) for validity tests and conversion to metres.
+Replay loads trajectory and frame records in memory and stops at the voxel limit.
+`process-capture` retries at 0.05 m and records `steps.voxel_fallback`.
+See [dataset quality steps](HARDWARE.md#dataset-quality-steps).
 
 ## Output reports
 

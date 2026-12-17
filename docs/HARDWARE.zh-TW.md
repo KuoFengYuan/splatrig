@@ -2,21 +2,7 @@
 
 [English](HARDWARE.md) | **繁體中文**
 
-本指南涵蓋手持 GoPro MAX2 和 Livox Mid-360S 的錄製、校正與處理。
-[使用說明](USAGE.zh-TW.md)列出實際操作順序，[系統架構](ARCHITECTURE.zh-TW.md)說明程序和資料的關係。
-已有實機短測及錄製資料的離線重播紀錄，長時間可靠度和獨立量測精度仍待驗證。
-
-## 各元件負責的工作
-
-| 元件 | 工作 | 目前狀態 |
-| --- | --- | --- |
-| Mid-360S、IMU 與 Livox Driver 2 | 逐點時間、慣性資料與 PTP | 已測 ROS 2 錄製和 bag 匯入，也可由轉接層讀取原始 datagram |
-| GLIM | 即時地圖和離線軌跡 | 由外部程序執行，處理資料時重新讀取離線結果 |
-| ROS 里程計記錄器 | 記錄指定的 Odometry 主題 | 已測訊息轉換，實機訂閱仍待驗證 |
-| MAX2、GPMF 與 ffmpeg | 預覽、錄影、下載、解碼與 PINHOLE 視角 | 已用實拍媒體測試，曝光同步與近物拼接仍需檢查 |
-| SplatRig 核心 | 位姿配對、點雲重播與 COLMAP 匯出 | 可在無 ROS 的環境執行離線示範 |
-| CPU 網格程序 | 獨立建面與深度圖 | 選用 `mesh` 套件，實機精度仍待檢驗 |
-| LichtFeld Studio | 訓練、渲染評分與開啟場景 | 外部程式，控制台與命令列都可啟動 |
+[安裝](#設備安裝) · [啟動](#一鍵啟動) · [校正](#介面引導式校正) · [處理掃描](#處理錄製資料) · [使用說明](USAGE.zh-TW.md)
 
 ## 設備安裝
 
@@ -114,272 +100,73 @@ python3 -m venv .venv
 
 啟動腳本會尋找 `.venv/bin/python`，可用 `SPLATRIG_MESH_PYTHON` 指定其他已安裝[網格套件](DEPTH.zh-TW.md)的解譯器。
 
-## 支架與運算設備
-
-將兩個感測器固定在剛性支架，保留視線與可重複的安裝位置。透過校正取得
-T_rig_lidar 與 T_rig_camera；軌跡追蹤的座標可能是 IMU，而非 LiDAR
-光學原點。拆裝後重新檢查校正。
-
-先在 Ubuntu 筆電／工作站整合，同時量測運算、記錄、預覽與電力負載，
-再選擇小型電腦或 Jetson。電源依各裝置官方手冊配置。
-
-MID-360 水平涵蓋 360°、垂直 59°，MAX2 全景照片涵蓋範圍大於深度範圍。
-缺少深度的位置維持無效，規劃不同高度及傾角補掃。即時畫面以高度或強度為點雲
-著色；資料集的點顏色取自全景照片（見資料集品質步驟），取決於相機校時，且沒有遮擋判斷。
-
-## MID-360 與 GLIM
-
-使用官方 Livox SDK2／Driver 2 及 GLIM 感測器指南。實機成功後才鎖定可用版本；
-目前未認證任何裝置／韌體組合。保留逐點擷取時間、點與 IMU 單位及裝置診斷。
-
-確認加速度單位是 g 或 m/s²。GLIM 指南記載 Livox 的縮放設定；若上游已轉換，
-不要再次縮放。SLAM 前先確認 IMU／LiDAR 外參及時間起點。
-PTP 可以同步 MID-360 與主機，不會同步 MAX2 曝光。
-
-已提供的記錄器接受 nav_msgs/Odometry：
-
-```sh
-splatrig record-poses --output runs/live-poses.jsonl \
-  --topic /your/odometry --world-frame odom --rig-frame imu
-```
-
-先載入 ROS 2 環境，並將 SplatRig 安裝在能載入 ROS Python 套件的環境。
-實際 topic 與 frame 名稱以 SLAM 設定為準，上述只是範例。
-記錄器要求 frame 完全吻合，使用訊息擷取時間、逐筆 flush，時間重複或倒退
-時停止，不會暗中執行 TF 轉換。
-
-`record-poses` 會儲存即時里程計供診斷。重建時，`process-capture` 匯入帶時間戳記的點，
-並從離線 GLIM 取得完整位姿歷史。若後續修正軌跡，要[同步重建地圖和照片位姿](ARCHITECTURE.zh-TW.md#時間位姿與軌跡修正)。
-
-## 本機 MID-360S 啟用紀錄
-
-在 Ubuntu 24.04、ROS 2 Jazzy、Livox SDK2 及 livox_ros_driver2 1.2.8 上啟用了一台
-Mid-360S（裝置韌體 35.01.01.08）。此紀錄確認資料串流與 PTP 時間同步。
-後續錄製和校正實驗見[測試紀錄](LOCAL_TESTS.zh-TW.md)。
-
-- **確認型號。** 探測回應回報 dev_type 35（Mid-360S），不是 9（MID-360）。
-  請使用驅動的 `MID360s_config.json` 與 `msg_MID360s_launch.py`；若使用 MID-360
-  設定，SDK 會回應探測卻不開啟資料埠，也不顯示錯誤。
-- **網路。** LiDAR 網卡設定裝置網段的固定主機位址（出廠預設主機為 192.168.1.50；
-  裝置為 192.168.1.1XX，XX 為序號末兩碼），且不設預設路由。將此位址填入所有
-  `host_ip` 欄位、裝置位址填入 `lidar_configs`，再重新編譯以更新安裝目錄中的副本。
-- **編譯環境。** 編譯或執行 ROS 前先停用 conda，讓 CMake 與 ros2 使用系統 Python。
-  CMake 4.x 需以 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` 設定 Livox SDK2，再執行
-  `sudo make install && sudo ldconfig`。
-- **時間同步。** 未同步時封包 `time_type` 為 0，裝置時鐘從開機起算，驅動會改用
-  主機收包時間取代裝置時間戳。linuxptp 4.0 預設送出 PTP v2.1，裝置會忽略
-  （HMS 警告 0x0403）。只執行一個主時鐘：
-
-  ```sh
-  sudo ptp4l -i <lidar-nic> -S -m --ptp_minor_version 0
-  ```
-
-  不要同時執行 gPTP 主時鐘（HMS 0x040A）。以裝置內部狀態（`time_sync_type`、
-  `last_sync_time`）及封包 `time_type` 確認同步。此網卡僅提供軟體時間戳。
-- **靜止時觀察。** 點雲 10.000 Hz，每則約 20,000 點，逐點偏移涵蓋 0–100 ms；
-  IMU 200 Hz，加速度單位為 g（大小約 0.99）；約一半的點為 (0, 0, 0) 無回波項目。
-  同步後 IMU 時間戳間隔在約 4.26 與 5.78 ms 間交替，並非固定 5 ms；
-  此規律仍需較長錄製確認。
-- **第一段錄製。** 59.3 秒靜止 bag（230 MiB）沒有幀或 IMU 空缺：592 幀、
-  每秒 199,996 點、IMU 199.999 Hz。IMU 收包延遲為 0.72／0.99／1.25 ms
-  （p1／p50／p99），每 5 秒最小值的趨勢為 −0.86 ppm，符合 PTP 全程鎖定。
-  52.1% 的點為無回波項目。匯入方式：
-
-  ```sh
-  conda deactivate
-  source /opt/ros/jazzy/setup.bash && source ~/ws_livox/install/setup.bash
-  tools/splatrig-ros import-livox <bag> --output <recording>
-  ```
-
-## 新設備的 MAX2 檢查
-
-在預定韌體與主機上一起確認：
-
-1. 選定的 360 模式可以同時錄影與預覽。
-2. 已掌握預覽尺寸、投影、緩衝、掉幀與 PTS。
-3. 原始 .360 分段與 GPMF 可完整保存並可重現解碼。
-4. 預覽與原始錄影可透過明確時鐘模型配對。
-5. 實體支架轉動時，輸出影像座標仍符合校正。
-
-Open GoPro 支援 MAX2，FAQ 指出原始 metadata 需等檔案儲存後才能取得，
-且指令執行不是確定性的同步。掃描時用 rig 位姿推算相機軌跡，
-停止後從原始錄影精修高解析影像配對；線上預覽位姿維持暫定狀態。
-
-以受控旋轉序列測試 Labs NROT 與接縫深度控制。移除旋轉防震不代表相機
-已完全符合中心投影，也不會自動移除 rolling shutter 或接縫視差。
-先檢查近物與接縫，再信任投影深度。
-
-### 本機 MAX2 預覽檢查
-
-以 USB 測試一台 MAX2（韌體 H24.02.01.22.00，Open GoPro 2.0）。它會以 CDC-NCM
-網路介面出現；請為它建立 DHCP 連線並且不設預設路由（`ipv4.never-default yes`）。
-相機在該網段的 `.51` 位址、8080 埠提供 HTTP。測試順序：開啟有線控制、載入錄影
-預設、開始預覽串流、錄影約 10 秒，再停止、載回拍照預設並釋放控制。相機忙碌時
-載入預設回傳 HTTP 500，閒置後即成功。
-
-- 預覽：透過 UDP 8554 埠的 MPEG-TS，HEVC Main 1408×704、29.97 fps，另含音訊串流。
-  畫面是**左右並排、未拼接的兩個魚眼圓**，不是 equirectangular。
-  從串流中途開始解碼時，在下一個關鍵幀前會回報缺少參考幀。
-- 錄影時預覽：持續 30 fps，但開始錄影時中斷約 1.9 秒、停止時中斷約 1.2 秒。
-- 預覽 PTS 在中斷期間保持連續，因此預覽時間戳不是實際時間，不能用於時間配對。
-- 錄影存為 `.360` 檔。後續[處理實驗](#處理錄製資料)已測試解碼，近物拼接和曝光同步仍需獨立檢查。
-
-## 室內外驗收掃描
-
-使用小房間、長走廊、建築外圍及室內走到室外的連續路線；涵蓋重訪、
-轉彎、快慢移動、素面牆、玻璃與移動物體。記錄封包／影像遺失、校時殘差、
-延遲、軌跡缺口、閉環修正與資源使用。
-
-影像重投影、保留影像的渲染品質及 LiDAR 表面對齊分別驗證。
-模型外觀不代表尺寸精準，AnyReplica 的位姿實驗可作為這項區分的參考。
-
 ## 即時擷取介面
-
-需要 ROS 2 的指令請透過 `tools/splatrig-ros` 執行：它會建立乾淨的環境（不含 conda），
-source ROS 2 與 `~/ws_livox`（可用 `LIVOX_WS` 覆寫），並把專案加到 ROS 的
-`PYTHONPATH` 後面。若在 source ROS 之後直接設定 `PYTHONPATH=…/src`，
-會覆蓋 ROS 的路徑而找不到 `rclpy`。
 
 ### 一鍵啟動
 
-`tools/splatrig-ros start` 會執行啟動檢查；若沒有 driver 節點在執行，就啟動
-`livox_ros_driver2`（`msg_MID360s_launch.py`，可用 `--driver-launch` 覆寫）；接著啟動含即時
-GLIM 的介面（`--no-slam` 可略過），並在預設瀏覽器開啟 Map 視角（`--no-browser` 可略過）。
-按 Ctrl+C 會停止介面、GLIM 與由它啟動的 driver；原本就在執行的 driver 不會被停止。
-`tools/splatrig-ros doctor` 只列出相同的檢查，有失敗項目時以非零狀態結束：
+執行 `tools/splatrig-ros start`，需要時會先啟動驅動，再開啟即時 GLIM 和[控制台](http://127.0.0.1:8090/)。
+按 Ctrl+C 可停止這次啟動的服務。`--no-slam` 略過 GLIM，`--no-browser` 略過開啟瀏覽器。
 
-- ROS 2 環境、已安裝的 driver 設定與 GLIM；
-- 擁有設定中 `host_ip` 的網卡，以及 LiDAR 是否回應 ping；
-- 該網卡上恰好一個帶 `--ptp_minor_version 0` 的 ptp4l；
-- 是否已有 driver 節點（會沿用）、MAX2 USB 連線，以及介面埠是否可用。
+啟動失敗時執行 `tools/splatrig-ros doctor`，檢查 ROS 2、Livox 驅動、GLIM、LiDAR 網卡、
+單一 `ptp4l` 程序、MAX2 USB 和控制台連接埠。
 
-位址與網卡名稱都從已安裝的 `MID360s_config.json` 與主機網卡讀取，因此專案中不存放
-任何機器專屬設定。`sudo tools/install-ptp-service <nic>` 會安裝
-`splatrig-ptp@<nic>.service`（`ptp4l -i <nic> -S -m --ptp_minor_version 0`），並綁定該網卡，
-開機或插上 USB 網卡時自動啟動；安裝前請先停止手動啟動的 ptp4l，因為只能有一個
-（`--remove` 可移除）。`tools/splatrig-app --install` 會在應用程式選單加入「SplatRig」，
-它在終端機中執行 `start`，結束後保留視窗以便閱讀訊息。`tools/splatrig-ros` 會傳入桌面
-工作階段變數，以便開啟瀏覽器。本機已測試：doctor，以及在獨立 ROS domain 中重播 bag
-執行 `start`（里程計 10 Hz、單一 GLIM、1 秒內停止）；啟動 driver 的流程、PTP 服務與
-選單項目僅有單元測試或檔案驗證，尚未做過冷啟動測試。
+<details>
+<summary>ROS 環境、PTP 服務和應用程式選單</summary>
+
+`tools/splatrig-ros` 在乾淨環境中載入 ROS 2、`~/ws_livox`（可用 `LIVOX_WS` 更改）
+與 `~/.config/splatrig/env`。請保留 `PYTHONPATH` 內的 ROS 路徑。
+
+- 驅動預設使用 `msg_MID360s_launch.py`，可用 `--driver-launch` 更改。
+- 檢查 `MID360s_config.json` 和 `splatrig-ptp@<nic>.service`。只執行一個帶 `--ptp_minor_version 0` 的 `ptp4l`。
+- `tools/splatrig-app --install` 新增終端機啟動項目。驅動、PTP 服務與選單仍待冷啟動測試。
+
+</details>
 
 ### 介面細節
 
-`splatrig live` 在 http://127.0.0.1:8090/ 提供本機頁面（只綁定 localhost），版面和手機
-掃描 app 一樣：
-- **全螢幕畫面**：SLAM 地圖；沒有 SLAM 時改為感測器座標中最近一秒的 LiDAR 點。
-- **上方中間**：計時與一則引導訊息。
-- **右側**：工具列。
-- **下方**：跟著方向轉的小地圖與圓形錄製按鈕。
+用圓形按鈕[錄製掃描](USAGE.zh-TW.md#錄製與處理掃描)。覆蓋提示依即時里程計估計，
+預覽時間戳記不能當作曝光時間。
 
-按鈕會在 `~/captures` 下建立新資料夾，同時以 `ros2 bag record` 錄製原始 Livox topic，
-並啟動 MAX2 錄影。請在 ptp4l 與驅動已執行、source ROS 2 與驅動工作區後，
-以系統 Python 執行：
+<details>
+<summary>錄製、覆蓋範圍和移動警示</summary>
+
+PTP 和驅動已在執行時，可直接啟動控制台。
 
 ```sh
 tools/splatrig-ros live            # 只用 LiDAR 時加 --gopro none
 ```
 
-- 頁面僅供監看。預覽幀標示為非曝光時間，`capture-log.json` 只記錄主機指令時間；
-  LiDAR 與相機的開始時間是近似值，並未同步。
-- POST 請求需帶 `X-SplatRig: 1` 標頭。伺服器不綁定其他網路介面；手機存取需另行
-  審慎設定。
-- **掃描時的引導**（`scanguide.py`）會用 GLIM 里程計預測照片數量。每移動 0.15 m 或
-  旋轉 10° 就預期取得一張，轉速不超過 30°/s 時才計入。等超過 0.5 秒就記為一段
-  「太快拍不到」。[離線選幀](#資料集品質步驟)還會考慮錄影中的曝光時間。
-  - 轉角這類短暫的快速轉動只會少掉那段的照片，顯示橙色的「Turning fast」；該取的照片
-    等了 2.5 秒仍拍不到，才顯示紅色訊息與紅框。
-  - 覆蓋率：每取一張，最新掃描會把 25 cm 的格子標記為「從這張照片的水平方向看過」
-    （每 10° 一格）。視角跨度達 30° 的格子算已覆蓋。
-    - 錄製按鈕外圈顯示已覆蓋比例：低於 60% 為藍色進度，60% 以上綠。覆蓋率低代表還在
-      進行中、不是故障，所以外圈不再顯示紅色。
-    - **Coverage** 在地圖與小地圖上以紅（只從一個方向看過）、橙到綠標示格子。
-  - 回訪：走了 5 m 新範圍且超過 40 秒後，提示回到掃過的地方，讓 SLAM 修正漂移；
-    回到 20 秒前走過路線的 0.8 m 內即確認。
-  - 一次只顯示一則訊息，依重要性排序：
-    1. LiDAR 或 SLAM 故障
-    2. 太快拍不到：持續 2.5 秒為紅色，短暫為橙色
-    3. 沒有 PTP
-    4. MAX2 問題
-    5. 已回到掃過區域
-    6. 回訪提示
-    7. 快太快了
-    8. 開始時的提示
-  - 錄製中出現嚴重問題時，畫面會加上紅框。
-  - 錄製中轉速或速度達上限 70% 時，按鈕上方出現速度條；達 90% 時顯示「快太快了」。
-  - 速度條與訊息使用 0.7 秒內的轉動，取照規則則用 0.35 秒。手部抖動來回轉動，在較長
-    視窗內會互相抵消；真正的轉動不會。
-  - GLIM 啟動中時，**Devices** 裡的 SLAM 顯示橙色而不是紅色。
-  - 這些數字是對資料集的預估；實際內容由離線處理決定。
-- **工具列**：
-  - Follow：在設備後方，畫面朝前進方向。
-  - Top view：俯視。
-  - Coverage：覆蓋率。
-  - Ceiling：隱藏高於設備 1 m 的點。
-  - Live scan：最新掃描。
-  - Camera：MAX2 預覽，以子畫面顯示。
-  - Captures：錄影清單。
+- `live` 加 `--slam` 才顯示地圖，否則顯示最近一秒的點雲。
+- 錄製會在 `~/captures/` 建立 Livox bag 與 `capture-log.json`，後者記錄主機指令時間。
+- 伺服器僅監聽 localhost。POST 請求需帶 `X-SplatRig: 1`。
+- **Devices** 顯示最差的設備狀態，GLIM 啟動時為橙色。優先處理時鐘或追蹤故障。
+- 每移動 0.15 m 或旋轉 10°，轉速在 30°/s 內就預計取得一張照片。等待超過 0.5 秒會提示，達 2.5 秒轉紅。[離線選幀](#資料集品質步驟)也考慮曝光。
+- 速度條達上限 70% 時出現，90% 時警告。顯示與選幀預估分別採用 0.7 秒及 0.35 秒的時間窗。
+- **Coverage** 用 25 cm 格子和 10° 方向分組，視角跨度達 30° 才算覆蓋。覆蓋率達 60% 時圓環轉綠。走過 5 m 且滿 40 秒後，回到至少 20 秒前路線的 0.8 m 內。
+- 用 **Follow**、**Top view**、**Live scan** 或 **Camera** 切換視圖。**Ceiling** 隱藏高於設備 1 m 的點。
+- 停止後檢查覆蓋率與影片，再選 **Use as calibration** 或 **Make 3DGS dataset**。一次處理一項工作，可取消排隊。錄製和處理不能同時進行。
 
-  左上 **Devices** 列出 LiDAR、IMU、時鐘、MAX2、SLAM 與校正，圓點顯示最差的狀態。
-- **按停止後**跳出檢視面板：
-  - 顯示時長、距離、照片數與覆蓋率；
-  - 提示只從單一方向看過的表面、太快拍不到的片段、長距離沒有回訪，以及缺少 MAX2 影片；
-  - 只有一個主要按鈕：有校正時是 **Make 3DGS dataset**，否則是 **Use as calibration**。
+</details>
 
-  **Captures** 可對之前的錄影開啟同一面板。
-- 兩個按鈕分別執行 `calibrate-gyro`（**Use as calibration**）與 `process-capture`
-  （**Make 3DGS dataset**），使用與指令相同的函式；面板接著以進度條顯示每個步驟，
-  完成後顯示結果或錯誤。已有工作在跑時，新工作會排隊，排隊中的工作可以取消。
-- **Scans**（`library.py`）像專案清單一樣列出所有錄影：
-  - **卡片**：封面、名稱、日期、時長、大小與狀態（未處理、校正、排隊、處理中 n/9、
-    資料集完成、失敗），以及「僅 LiDAR」「目前校正」等標籤。
-  - **封面**：停止時的即時地圖截圖；沒有截圖時用資料集的第一張照片。
-  - **名稱**：自動命名（例如「Monday afternoon scan」），重複時加編號；可以改名，上限 40 字。
-  - **搜尋、排序、篩選**：可依名稱搜尋；依新舊、名稱或大小排序；依有無資料集篩選。
-  - **選取模式**可以批次刪除。
-  - **儲存空間**：顯示錄影、結果與剩餘空間。
-  - **資料存放位置**：錄影本身不會被修改；名稱、停止時的引導摘要與封面存在
-    `<output-root>/library/`。
-- **刪除**會把錄影與結果移到 `.deleted` 資料夾，並寫入刪除日期。
-  - 「最近刪除」會顯示剩餘天數，可以復原，或永久刪除。永久刪除要輸入 DELETE；
-    清空時，伺服器也要求請求明確帶 `all: true`。
-  - 過期（30 天）的項目在介面啟動時清除。
-  - 錄製中、處理中、排隊中，以及目前校正所用的錄影都不能刪除。
-- **Preview dataset** 會畫出資料集的上色點雲，用眼睛檢查是否對齊。
-  - 開啟時是總覽。每個拍攝位置以一個黃點標示，並沿著走過的路線連線；不再為每張影像畫標記。
-  - 縮圖：每個位置一張（其前方視角，被遮罩的像素以紅色標示），並加上編號。
-  - 選一個位置後會列出它的方向（Front、Front right……Back up）。視點會移到那台相機的位置與
-    視野，並把照片疊在點雲上，可調整透明度。
-  - 拖曳畫面就離開照片；選中的位置變成藍色，該照片的視角錐仍畫在畫面上，看得出它在哪裡、
-    朝哪個方向拍。
-  - 按鍵：← → 換位置、↑ ↓ 換方向、Esc 回到總覽；畫面上的 Overview、‹ 與 › 按鈕功能相同。
-  - 右側工具列只顯示 Top view、Ceiling、Positions（顯示或隱藏位置標記）與 Points（點的大小：
-    小、中、大），只用於地圖的工具會隱藏。
-  - 運作方式：
-    - 一次只執行一個工作，在背景進行。
-    - 面板顯示目前步驟，完成後顯示結果或錯誤。
-    - 錄製中不能開始處理，處理中也不能開始錄製。
-  - 輸出位置：
-    - 從桌面、`start` 或 `live` 啟動時，預設將結果存到 SplatRig 專案的 `runs/`。
-      只安裝 wheel 而沒有專案原始碼時，使用目前工作目錄下的 `runs/`。
-      可用 `--output-root` 指定其他位置。
-    - 舊結果保留在原處。要查看原本的掃描庫，請執行
-      `tools/splatrig-ros start --output-root ~/splatrig-runs`。
-    - 校正檔放在 `calibration-<錄影>`，資料集放在 `<錄影>`，用它訓練的場景放在同一個資料夾裡的
-      `<錄影>/splat`。
-    - 重複處理會加上 `-2`、`-3`，不會覆蓋舊的。
-  - 記住的設定：
-    - 最新的校正檔與相機位移存在 `<output-root>/console.json`。
-    - 使用預設錄影與輸出目錄時，若尚無 `runs/console.json`，介面會讀取原本的
-      `~/splatrig-runs/console.json`。後續設定只寫入 `runs/console.json`。
-    - 存好後，Map 視角會立即畫出相機位姿。
-    - 重新啟動介面時會沿用這些設定，除非指定了 `--calibration` 或 `--camera-offset`；
-      用這兩個參數指定的值會成為新的設定。
-  - 處理途中關閉介面不會發布任何結果，並會指出殘留的 `.<名稱>-work` 資料夾。
-  - 已用 2026-11-16 的 35 秒旋轉錄影，透過 API 與頁面驗證：
+<details>
+<summary>掃描庫、刪除、資料集預覽與輸出路徑</summary>
+
+- **Scans** 支援搜尋、排序、篩選、改名（上限 40 字）與多選。封面、名稱和摘要存在 `<output-root>/library/`。
+- **Recently Deleted** 保留錄製與結果 30 天。永久刪除需輸入 `DELETE`。執行中、排隊中與目前校正用的掃描均受保護。
+- **Preview dataset** 把照片疊在點雲上。紅色像素為遮罩。← → 切換位置，↑ ↓ 切換方向，Esc 回總覽。
+- 詳見[輸出位置](USAGE.zh-TW.md#找到輸出檔案)。單獨安裝 wheel 且未設定 `SPLATRIG_REPO` 時使用工作目錄的 `runs/`。舊掃描庫可用 `--output-root ~/splatrig-runs` 開啟。
+- 控制台把校正與位移存入 `console.json`。預設路徑下若缺檔，可讀取舊設定。`--calibration` 與 `--camera-offset` 會更新存檔值。
+- 中斷工作會留下隱藏的 `.<名稱>-work` 目錄。
+- 已用 2026-11-16 的 35 秒旋轉錄影，透過 API 與頁面驗證。
     - 校正 13 秒，陀螺儀相關係數 0.998。
     - 資料集 77 秒：14 幀、70 張影像，270 幀因轉太快略過。
     - 設備只移動 0.82 m，所以沒有遮罩。
+
+</details>
+
+<details>
+<summary>即時 GLIM、地圖更新與異常復原</summary>
+
 - MAX2 預覽執行時，約 380 KB 的 Livox 幀超過 208 KiB 的預設 UDP 接收緩衝區，
   best-effort DDS 會整幀丟棄（降到 1–3 Hz）。`live`、`ros-pointcloud` 及其啟動的
   bag 錄製會使用套件內的 Fast DDS 設定（共享記憶體、4 MiB UDP 緩衝區），
@@ -429,24 +216,19 @@ tools/splatrig-ros live            # 只用 LiDAR 時加 --gopro none
 - `splatrig ros-pointcloud` 將 CustomMsg 轉為 PointCloud2 供 RViz2／Foxglove 使用
   （不含逐點時間）。
 
+</details>
+
 ### 其他錄製程式的掃描
 
-透過擷取來源（capture source），**Scans** 也能列出並處理其他錄製程式寫在同一資料夾的
-錄影，例如 SplatRig Capture 手機 app 的 capture bundle。SplatRig 不讀這些格式，由來源
-負責讀取，SplatRig 再呼叫它（`sources.py`，開頭也說明了來源要提供哪些功能）。
+在 `~/.config/splatrig/env` 設定 `SPLATRIG_PYTHONPATH` 和 `SPLATRIG_SOURCES`，
+再從 **Scans** 匯入。各來源使用自己的校正檔，請保留配對的 MAX2 原檔。
 
-- **設定**：來源的套件必須能在介面所用的 Python 中匯入。使用 `tools/splatrig-ros` 時，
-  把它的路徑寫進 `~/.config/splatrig/env` 的 `SPLATRIG_PYTHONPATH`。`SPLATRIG_SOURCES`
-  列出來源模組，以逗號分隔；沒有設定時，介面會嘗試 `splatrig_capture.console`，沒有安裝
-  就略過；來源匯入失敗時，介面啟動時會說明。
-- **清單**：這類錄影會帶有來源的標籤（例如 iPhone）、時長、走過的距離，以及來源提供的
-  說明，例如手機確認相機支架沒有移動的結果。
-- **校正**：每段錄影帶著自己的校正，由來源找出。介面目前的校正與相機位移不套用在這些
-  錄影上，也不會因它們而改變，所以不顯示 **Use as calibration** 與位移欄位。沒有校正、
-  屬於校正用旋轉、或沒有 MAX2 影片的錄影會被拒絕，並說明原因。
-- **資料集**：**Make 3DGS dataset** 在同一個佇列、同一個輸出位置執行來源的處理，步驟
-  由來源列出。手機 bundle 的第一步是依手機記下的檔名，從 USB 上的 MAX2 複製 `.360`；
-  如果該影片的陀螺儀對不上這段掃描的動作，工作會停止。
+<details>
+<summary>來源模組、USB 匯入與影片配對</summary>
+
+- 控制台的 Python 必須能匯入[來源模組](../src/splatrig/sources.py)。模組名稱以逗號分隔。若已安裝，預設載入 `splatrig_capture.console`。
+- **Scans** 列出來源、時長與距離。來源介面使用自己的校正資料，處理工作共用佇列。
+- 缺少校正或影片、只有校正動作的錄製均無法製作資料集。手機掃描還須與 MAX2 影片的陀螺儀訊號匹配。
 - **掃描走得如何**：有了資料集之後，掃描頁面與完成的工作會指出這筆掃描訓練效果會不好的
   情況，依據是 `process.json` 中選取畫面的結果（`keyframes.py` 的 `quality_notes`）：
   - 拍攝位置彼此相距不到 2 m（`span_m`，任兩個位置間的最大距離）；
@@ -480,11 +262,16 @@ tools/splatrig-ros live            # 只用 LiDAR 時加 --gopro none
 
   SplatRig Capture 之後提供的來源還沒有檢查。
 
+</details>
+
 ### 從介面訓練
 
-有 LichtFeld Studio 時（`SPLATRIG_LICHTFELD`，或 PATH 上的 `LichtFeld-Studio`；`doctor` 在
-3DGS training 一項回報），有資料集的掃描會出現 **Train 3DGS scene**。訓練和校正、資料集排在
-同一個佇列（`train.py`、`processing.py`）。
+設定 `SPLATRIG_LICHTFELD` 或將 `LichtFeld-Studio` 加入 `PATH`。
+選擇資料集後，依[訓練與評估](USAGE.zh-TW.md#訓練與評估)操作。
+
+<details>
+<summary>訓練選項、儲存空間與重訓</summary>
+
 - **執行內容**：`LichtFeld-Studio --headless … -d <資料集> -o <工作資料夾>`，下面每一項設定都
   寫在指令上，所以結果不受訓練器預設值改變的影響。LichtFeld Studio 是 GPL-3.0；SplatRig 只把
   它當程式啟動，不包含它的任何部分。
@@ -516,19 +303,7 @@ tools/splatrig-ros live            # 只用 LiDAR 時加 --gopro none
   - 上一次開始訓練時的設定存在 `<output-root>/console.json`，下次會再帶出來，重啟後也一樣。
   - 色彩使用無 EXIF 的 8-bit PNG。尚未提供法向量監督。
   - [網格深度與整個位置留出](DEPTH.zh-TW.md)可以分開使用或同時開啟。
-- **順序**：這筆掃描的資料集還在製作或排隊時也可以按。訓練會排在後面，開始時取最新的資料集。
-  沒有資料集、也沒有正在做的，就會拒絕。
-- **進度**：載入、訓練、儲存、評分。選用網格時會先建網格。訓練到第幾步約每秒從訓練器輸出的結尾讀一次，
-  用來填滿進度條。評分時訓練器不回報進度。
-- **輸出**：`<output-root>/<錄影>/splat/`，就在訓練所用資料集的資料夾裡，內含
-  - `splat.ply`：訓練好的場景（選其他格式時是 `splat.sog` 或 `splat.spz`）；
-  - `train.json`：來自哪個資料集資料夾和哪一次處理、訓練器的路徑與版本、指令、設定、步數、
-    splat 數、秒數，以及有沒有用遮罩；
-  - `train.log`：訓練器的輸出；
-  - `evaluation/`：評分（見下面的「評分」），場景就位後才加上。
-
-  訓練器成功後資料夾才會出現。失敗時留下 `<錄影>/.splat-failed` 和記錄檔，錯誤訊息會帶出
-  訓練器最後幾行。資料集只讀不寫。
+- 訓練可排在製作資料集之後。成功後才顯示[輸出檔案](USAGE.zh-TW.md#找到輸出檔案)。失敗時查看 `.splat-failed/train.log`。
 - **空間**：輸出位置的可用空間少於「每個允許的 splat 1 kB」時拒絕執行：500 萬個就是 5 GB。
   500 萬個 splat 時，場景 1.2 GB，
   訓練器的專案檔 1.7 GB，改寫時會暫時多一份。匯出後專案檔會刪除（`train --keep-project` 保留，可在 LichtFeld
@@ -541,6 +316,12 @@ tools/splatrig-ros live            # 只用 LiDAR 時加 --gopro none
   沒有時請自行開啟該路徑。
 - 訓練中**關閉介面**會停止訓練器、刪掉它已寫出的部分，不會發布任何結果；
   `<錄影>/.splat-work` 裡留著記錄檔。
+
+</details>
+
+<details>
+<summary>評分、指令列選項與實測耗時</summary>
+
 - **評分**：場景就位後，從每 N 張照片的相機位置渲染場景，再和照片比較（`evaluate.py`）。
   SplatRig 不渲染：由 `LichtFeld-Studio eval splat.ply -d <資料集> --eval-all` 來做，影像大小、
   遮罩、原點和 mip 濾波都和訓練時一樣，每張照片得到 PSNR、SSIM、LPIPS。
@@ -559,11 +340,7 @@ tools/splatrig-ros live            # 只用 LiDAR 時加 --gopro none
   - 評分失敗時場景維持原狀，完成的工作會說明原因，記錄檔留在 `splat/.evaluation-failed`。
   - `splatrig evaluate <場景資料夾>` 可替還沒有評分的場景評分，例如這個步驟出現之前訓練的
     （`--every`、`--worst`、`--replace`、`--dataset`、`--trainer`）。
-- 指令列的同一件事：`splatrig train <資料集> --output <資料夾>`，設定就是選項
-  （`--iterations`、`--steps-scaler`、`--sh-degree`、`--max-cap`、`--resize`、`--max-width`、
-  `--centralize`、`--export`、`--appearance`、`--mip`、`--mask-mode`、
-  `--no-calibration-correction`、`--no-cpu-cache`、`--depth-mode`、`--holdout-every`、`--score-every`），另有 `--trainer`、
-  `--keep-project`。
+- 完整選項見 `splatrig train --help` 和 `splatrig evaluate --help`。
 - 2026-12-09 以 LichtFeld Studio `db1fa62f2`、RTX 5070 檢查，資料是 91 個位置的手機掃描
   （728 張影像，1600 px）：
   - 指令列、平常的設定：5,000,000 個 splat，386 秒，`splat.ply` 1.24 GB；訓練後資料集資料夾
@@ -586,7 +363,119 @@ tools/splatrig-ros live            # 只用 LiDAR 時加 --gopro none
     **Quality report** 和 Scoring 設定也在這兩種寬度下檢查過。
   - 沒有用真的訓練器檢查的：從頁面開始的訓練一路跑完評分步驟。測試裡用替身訓練器涵蓋。
 
+</details>
+
+## MAX2 安裝的陀螺儀校正
+
+### 介面引導式校正
+
+接上 MAX2，選 **Devices → Calibrate the rig → Start calibration**。
+
+1. 靜止三秒。
+2. 依提示左右轉、上下傾、左右滾。
+3. 再靜止兩秒，等候 **Good calibration** 或依提示補做動作。
+
+支架變動後需重新校正。即使校正通過，曝光時間仍標為暫定。
+
+<details>
+<summary>動作門檻、取消與校正檢查</summary>
+
+- 引導使用 LiDAR IMU。靜止時低於 4°/s，依序繞 +Z、+Y、+X 軸轉動，每軸累積 360°、峰值至少 90°/s。
+- 最弱軸比值低於 0.1 時提示補做動作，擬合低於 0.05 時標為偏弱。
+- **Good calibration** 需陀螺儀相關係數至少 0.99、沒有偏弱軸且量到相機位移。離線擬合也會檢查殘差和槓桿臂。
+- 停止或按 **Cancel calibration** 會保留錄製，之後可選 **Use as calibration**。引導上限為 120 秒。
+
+</details>
+
+### 方法
+
+<details>
+<summary>陀螺儀對時與相機位移估計</summary>
+
+將 MAX2 與 LiDAR 剛性固定在一起，錄約 30 秒：開頭與結尾保持靜止，中間繞三個軸
+轉動，然後執行 `tools/splatrig-ros calibrate-gyro <capture> --output <dir>`。
+MAX2 的 GPMF 陀螺儀（GYRO，約 790 Hz，ORIN `ZXY`）與 Mid-360S IMU（200 Hz）量測
+同一個轉動：時鐘偏移以 |ω| 相關性最大化求得，再以旋轉後的向量殘差精修；旋轉為
+Σ l cᵀ 的正交極分解因子，拒絕鏡射並回報最弱的奇異值。兩邊陀螺儀都先做 ±4 ms
+視窗平均；單純線性內插會讓偏移偏向內插雜訊較小的取樣相位，誤差最多 1.6 ms。
+
+MAX2 影像軸相對 GPMF 軸的關係已確認一次：在靜止全景中依四個水平候選方向投影
+LiDAR 深度邊緣，結果為前方 = −Y、下方 = −Z、右方 = −X（儲存順序 Z、X、Y）。
+IORI 全程為單位旋轉，代表儲存的影像方向固定於相機。
+
+`process-capture --calibration calibration.json` 會使用該旋轉，並對每段錄製重新做
+|ω| 相關以取得該段的時鐘偏移；相關性低於 0.9 時改用錄影指令時間並註明。
+LiDAR datagram 的錄製（例如手機 bundle）則會直接拒絕：它只靠檔名認出影片，而 MAX2
+在格式化或換卡後會重複使用檔名，相關性低可能代表拿到錯的影片。2026-12-07 兩段手機
+掃描配上正確影片時分別是 0.998 與 0.999；配上另一段掃描的影片時只有 0.40，10 秒內就被
+拒絕，沒有寫出資料集。
+相機位移由同一段錄影的加速度計算出。設備鎖死時，兩點測到的比力相差 α×r + ω×(ω×r)；
+重力和設備本身的加速度會互相抵消。計算步驟：
+- 兩個加速度計都取 ±15 ms 的盒狀平均。
+- MAX2 的讀數轉到 LiDAR 座標軸，並依時鐘偏移對齊時間。
+- α 由 Mid-360 陀螺儀的中央差分求得。
+- 以最小平方法解出 r（MAX2 IMU 減 Mid-360 IMU），同時解出一個固定的偏差差值。
+- 相機位移 = r 加上 Mid-360 IMU 在 LiDAR 座標中的位置。
+
+以下三個條件都成立時才採用結果：
+- 錄影前後兩半各自算出的 r 相差在 2 cm 內；
+- 殘差小於訊號的一半；
+- 每個方向都有轉到。
+
+否則 `camera_offset_m` 為 null，原因寫在 `lever_arm.reason`。沒有給 `--camera-offset`
+時，`process-capture` 會使用 `camera_offset_m`；在介面按 **Use as calibration** 後也會
+自動填入。以下兩點尚未建模，所以輸出仍標示為暫定：
+- 用 MAX2 的 IMU 位置代替鏡頭中心，兩者在相機內部的距離（約 1–3 cm）未知；
+- Mid-360 IMU 的位置採用 Mid-360 公開的數值，尚未針對 Mid-360S 確認。
+
+</details>
+
+<details>
+<summary>三次支架安裝的量測結果</summary>
+
+第一個安裝的量測結果：|ω| 相關性 0.9996，殘差為訊號 RMS 的 2.2%，相機影片時間比
+錄影指令確認晚 95.8 ms；最弱的軸幾乎沒有轉動（奇異值比 0.013）。合成資料下，
+此方法求得的偏移誤差在 0.2 ms 內、旋轉誤差在 0.04° 內。目視檢查轉動過程中，
+重投影的 LiDAR 深度邊緣都落在靜態結構上；這並非量化後的精度。
+
+第二次安裝（2026-11-16，35 秒旋轉錄影）：
+- 陀螺儀：|ω| 相關性 0.998，殘差 4.5%，最弱軸 0.081。
+- 相機位移 (−0.073, 0.020, 0.074) m，也就是 MAX2 在 LiDAR 後上方。
+  - 前後兩半相差 3.6 mm。
+  - 加速度殘差 0.065（訊號 RMS 0.259 m/s²）。
+  - 方向強度 0.90。
+- 以全景照片獨立驗證：
+  - 方法：把 4 m 內的 LiDAR 深度邊緣投影到 14 張關鍵幀全景，計算邊緣處的影像梯度。
+  - 分數：此位移 2.44，「正上方」(0, 0, 0.083) 為 2.17，零位移 1.56。
+  - 以 2 cm 間距的網格搜尋，最佳值在 (−0.08, 0.02, 0.10)。X、Y 一致；Z 高 2.6 cm，
+    在未建模的 IMU 與鏡頭距離範圍內。
+- 模擬的剛體旋轉中，解算誤差在 3 mm 內。
+
+第三次安裝（2026-12-02，介面引導式校正，錄影 73 秒）：
+- 陀螺儀：|ω| 相關性 0.9988，殘差 4.2%，最弱軸 0.285。
+  - 第一次安裝的最弱軸為 0.013，第二次為 0.081：引導中「再多轉一點」的步驟有效。
+  - 時鐘比錄影指令回應晚 97.8 ms。
+- 安裝方向：MAX2 正立，前鏡頭朝 LiDAR −Y，與第二次安裝差 90°。
+- 相機位移 (0.012, −0.004, 0.128) m，幾乎在 LiDAR 正上方。
+  - 前後兩半相差 5.0 mm。
+  - 加速度殘差 0.106（訊號 RMS 0.363 m/s²）。
+  - 方向強度 0.62。
+- 以一段 21 秒、走 3 m 的掃描獨立驗證（14 張關鍵幀全景、112 張影像），方法同上，
+  深度邊緣取 5 m 內：
+  - 分數：此位移 2.24，(0, 0, 0.083) 為 1.97，第二次安裝的位移 1.84，零位移 1.48。
+  - Z 方向的分數在量到的 12.8 cm 處最高。
+  - 先以 2 cm、再以 5 mm 間距搜尋，最佳值在 (0.012, 0.016, 0.123)：X 一致，Y 差
+    2 cm，Z 差 0.5 cm。
+
+</details>
+
 ## GLIM 串接
+
+`process-capture` 會離線執行 GLIM。手動重播請用未占用的 ROS domain，
+避免混入即時 IMU 資料。只有修正後的 `traj_*` 軌跡可標為 `final`。
+
+<details>
+<summary>轉換 bag 與匯入軌跡</summary>
 
 GLIM 讀取含逐點時間欄位的 PointCloud2，不讀 Livox CustomMsg。
 `splatrig glim-bag <bag> --output <dir>` 寫出 `<dir>/bag`，內含 `/livox/points`
@@ -603,7 +492,7 @@ CUDA 12.6／13.1，尚未在此 RTX 50 系列 GPU 上嘗試。
 
 ```sh
 splatrig glim-config --output runs/glim-config        # CPU 模組、Livox topic、acc_scale
-splatrig glim-bag <bag> --output runs/glim-input
+splatrig glim-bag "$HOME/captures/scan/lidar" --output runs/glim-input
 ROS_DOMAIN_ID=73 ros2 run glim_ros glim_rosbag runs/glim-input/bag --ros-args \
   -p config_path:=$PWD/runs/glim-config -p dump_path:=$PWD/runs/glim-dump -p auto_quit:=true
 splatrig import-trajectory runs/glim-dump/traj_imu.txt --revision 1 --status final \
@@ -614,14 +503,22 @@ splatrig import-trajectory runs/glim-dump/traj_imu.txt --revision 1 --status fin
 執行中的驅動曾把當下的 IMU 訊息混入離線處理。59 秒靜止 bag 以 4.4 秒處理完成，
 IMU 位姿與第一筆位姿的差距在 7.9 mm 與 0.31° 以內。靜止漂移不代表移動時的精度。
 
+</details>
+
 ## 處理錄製資料
 
-已有錄製資料和對應的[校正檔](#介面引導式校正)時，指定尚未存在的輸出路徑。
+依[處理步驟](USAGE.zh-TW.md#處理既有錄製)執行。下載時讓相機保持喚醒，
+或用 `--video` 指定 `.360` 原檔。可在 `process.json` 檢查對時與排除的樣本數。
 
-```sh
-tools/splatrig-ros process-capture "$HOME/captures/scan" \
-  --calibration runs/calibration/calibration.json --output runs/scan
-```
+若加速度計擬合沒有提供相機中心，以 `--camera-offset X Y Z` 輸入實測值，
+單位為公尺，採 LiDAR 座標。手動指定安裝角度時，搭配 `--camera-ypr YAW PITCH ROLL`
+輸入度數並省略 `--calibration`。基準為前方沿 LiDAR +X、影像上方沿 +Z，
+yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證前都維持
+`uncalibrated` 設備狀態與 `provisional` 相機時鐘。各階段開始時會寫入 stderr，
+成功後才發佈結果目錄，失敗則保留 `.<run>-failed` 供診斷。
+
+<details>
+<summary>處理階段、時鐘擬合與 MAX2 解碼</summary>
 
 1. 匯入帶時間戳記的點和 IMU 資料、建立 GLIM bag 與設定，預設在 ROS domain 73
    離線執行 GLIM，再匯入 `traj_imu.txt`。
@@ -634,13 +531,6 @@ tools/splatrig-ros process-capture "$HOME/captures/scan" \
 5. 估計設備遮擋、為點雲上色、匯出資料集並寫出適用的遮罩。選用的 COLMAP 位姿微調
    在產生[深度圖](DEPTH.zh-TW.md)前執行。各階段、耗時、時鐘擬合與位姿來源見 `process.json`。
 
-若加速度計擬合沒有提供相機中心，以 `--camera-offset X Y Z` 輸入實測值，
-單位為公尺，採 LiDAR 座標。手動指定安裝角度時，搭配 `--camera-ypr YAW PITCH ROLL`
-輸入度數並省略 `--calibration`。基準為前方沿 LiDAR +X、影像上方沿 +Z，
-yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證前都維持
-`uncalibrated` 設備狀態與 `provisional` 相機時鐘。各階段開始時會寫入 stderr，
-成功後才發佈結果目錄，失敗則保留 `.<run>-failed` 供診斷。
-
 `splatrig max2-frames scan.360 --output runs/panoramas` 由兩條 5888×1920 的 MAX2 影像軌（LEFT／FRONT／RIGHT
 與 DOWN／BACK／TOP；切掉分割面中線處 64 px 的鏡頭重疊區）重建等角立方體，
 並把每 N 個原始幀轉成 equirectangular 影像。時間戳取自封包 PTS，為整數奈秒的影片時間。
@@ -651,7 +541,15 @@ yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證�
 軌跡內、198 張 cube 視角與暫定 COLMAP 模型，耗時 72 秒。以 LiDAR 反射率與全景亮度
 相關性搜尋 yaw 的結果不明確（−25° 為 0.215、−135° 為 0.208），未採用。
 
+</details>
+
 ### 資料集品質步驟
+
+預設移動達 0.15 m 或轉動達 10° 後，程式會比較接下來 0.5 秒內的影格模糊程度。
+選幀紀錄見 `process.json` 的 `steps.keyframes`。
+
+<details>
+<summary>選幀、模糊門檻與耗時</summary>
 
 - **速度**：`process.json` 會記錄每個步驟的秒數（`seconds_by_stage`）。以下步驟改為多核心
   執行，輸出不變：
@@ -730,6 +628,12 @@ yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證�
       轉動，而遮罩只蓋住人。11:58 那筆裡操作者旁邊的椅子，扶手被畫成好幾根，原因尚未
       確定。
     - 預設值沒有改。尚未驗證：走動的掃描、超過 14,000 步，以及比這更密的位置。
+
+</details>
+
+<details>
+<summary>近距離回波、視圖配置與立方體面取樣</summary>
+
 - **近距離點**：距離感測器 0.6 m 內（`--min-range`）的 LiDAR 點，不放進掃描資料和
   `points.ply`，數量記在 `assembly.json` 的 `points_near_sensor`。這些點是拿設備的人、
   支架和線材。
@@ -809,6 +713,12 @@ yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證�
       明顯增加這類邊緣或吻合不良的面積。
     - 放大 5 倍看，兩條影像軌的面交界處仍有一道很淡的色調差；畫面內容是對齊的。
   - 本文件中早於此項的量測，都是在舊讀法的照片上做的。
+
+</details>
+
+<details>
+<summary>鏡頭中心與視差測試</summary>
+
 - **每顆鏡頭各有自己的中心**：兩顆鏡頭相距 34 mm，前方視角和後方視角並不是從同一點拍的。
   - 數值來源：影片內的出廠校正，MP4 box `moov/udta/GPMF` 裡的 GPMF `SHFZ`（這台 MAX2 為
     −34.2 mm）。由 `max2.py` 讀取，記在 `process.json` 的 `panoramas.lens_baseline_m`。
@@ -865,6 +775,12 @@ yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證�
     17.87／0.628／0.438（26 張對 4 張）。
   - 每幀有 8 個視角時，`--test-every 8` 只會抽到正前視角；用 `--test-every 7` 才會輪流抽到
     每個視角。
+
+</details>
+
+<details>
+<summary>設備、操作者與人物遮罩</summary>
+
 - **遮罩**：`dataset/masks/<影像檔名>` 以 0 表示忽略、255 表示可用，這是 COLMAP、nerfstudio
   與 LichtFeld 的慣例。LichtFeld 訓練時加 `--mask-mode ignore`；原版 3DGS 訓練器不讀遮罩。
   - **設備**：LiDAR、底座與握把依幾何遮掉，位置取自校正量到的相機位移。模型分三段：
@@ -932,6 +848,12 @@ yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證�
   - 遮罩超過球面 25% 時視為不合理而捨棄。直直走過窄走廊時，牆面仍可能被誤認為設備。
   - 沒有寫出遮罩時，原因記在 `process.json` 的 `self_mask`。
   - `--no-masks` 可關閉遮罩。
+
+</details>
+
+<details>
+<summary>COLMAP 位姿微調、深度圖與訓練實驗</summary>
+
 - **以照片微調位姿**（`refine.py`，預設開啟；`--no-refine` 可關閉）。
   - 原因：LiDAR 軌跡加上陀螺儀校正，每個視角的誤差約 1° 與幾公釐；訓練 3DGS 需要
     次像素的一致性。
@@ -1007,6 +929,12 @@ yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證�
     - 同一段掃描訓練 30k 步後為 30.5，`fa05c8022` 為 32.9；
     - LPIPS 為 0.157 對 0.167，對齊後的 PSNR 為 34.7。
   - 長時間訓練前，先用 `--eval` 跑一小段，確認 PSNR。
+
+</details>
+
+<details>
+<summary>點雲上色與旋轉實驗</summary>
+
 - **點雲顏色**：
   - 地圖以 3 cm 體素建立；達到 200 萬個體素時改用 5 cm，並在報告中註明。
   - 每個體素記住 LiDAR 最近距離看到它的時間，顏色取自時間最接近的全景。
@@ -1027,6 +955,26 @@ yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證�
 加上 1 m 門檻之前，這段錄影的遮罩除了操作者，還蓋到桌邊的螢幕與隔板，這就是加門檻的原因。
 遮罩還沒有在走動的錄影上驗證過。
 
+</details>
+
+## 設備參考資料
+
+<details>
+<summary>固定方式、感測器視野與手持支架規劃</summary>
+
+## 支架與運算設備
+
+將兩個感測器固定在剛性支架，保留視線與可重複的安裝位置。透過校正取得
+T_rig_lidar 與 T_rig_camera；軌跡追蹤的座標可能是 IMU，而非 LiDAR
+光學原點。拆裝後重新檢查校正。
+
+先在 Ubuntu 筆電／工作站整合，同時量測運算、記錄、預覽與電力負載，
+再選擇小型電腦或 Jetson。電源依各裝置官方手冊配置。
+
+MID-360 水平涵蓋 360°、垂直 59°，MAX2 全景照片涵蓋範圍大於深度範圍。
+缺少深度的位置維持無效，規劃不同高度及傾角補掃。即時畫面以高度或強度為點雲
+著色；資料集的點顏色取自全景照片（見資料集品質步驟），取決於相機校時，且沒有遮擋判斷。
+
 ### 規劃中的手持支架（v3，一體成形列印）
 
 由支架 STL 量測（mm，Z 朝上，LiDAR 安裝面為 z = 0）：4 個 M3 孔構成 48 × 36 的孔位，
@@ -1038,104 +986,123 @@ yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證�
 `calibrate-gyro` 求旋轉與每段錄製的時鐘。立柱位於 LiDAR 近距視野內，操作者也會出現在
 每張全景中，因此訓練前需處理自身點雲與相機遮罩。
 
-## MAX2 安裝的陀螺儀校正
+</details>
 
-### 介面引導式校正
+<details>
+<summary>Mid-360S 網路、PTP 與 ROS 里程計</summary>
 
-**Calibrate the rig** 會引導操作者轉動設備，並自動完成校正。沒有校正或校正偏弱時，
-按鈕出現在訊息下方；**Devices** 裡則一直都有。需要連接 MAX2。
+## MID-360 與 GLIM
 
-- **Start calibration** 會開始一段名為「Rig calibration …」的錄製。引導程式
-  （`calcoach.py`）即時讀取 LiDAR IMU 的角速度，卡片一次顯示一個步驟：
-  1. 靜止 3 秒（低於 4°/s）；
-  2. 依序左右轉（繞 LiDAR +Z）、上下傾（+Y）、左右滾（+X）；
-  3. 靜止 2 秒。
-- **步驟何時完成**：陀螺儀量到繞該軸累計 360° 的擺動，且峰值至少 90°/s，該轉動步驟
-  即完成。各軸以進度條顯示；任何時候往任何軸的擺動都會計入。
-- **偏弱的方向**：引導程式對移動中的取樣累加 w wᵀ。若最小與最大特徵值之比仍低於
-  0.1，會要求往最弱的方向再多轉一些。這個比值就是校正回報的最弱奇異值比，低於 0.05
-  會被標示為偏弱。
-- **最後一次靜止之後**，介面自動停止錄製，並啟動與 **Use as calibration** 相同的校正
-  工作，接著顯示結果面板。
-  - 陀螺儀相關係數至少 0.99、沒有偏弱的軸且量到相機位移時，顯示「Good calibration」。
-  - 否則說明哪裡偏弱，並提供 **Calibrate again**。
-- **提前停止**：按停止或 **Cancel calibration** 會結束引導、不做校正。錄影會保留，
-  之後仍可用作校正。超過 120 秒仍未完成時，介面會停止錄製。
-- **校正期間**會隱藏速度警告、紅框、速度條、工具列與小地圖。
-- **它檢查什麼**：引導程式只檢查動作。離線校正仍會檢查陀螺儀相關係數、殘差與槓桿臂，
-  也仍可能拒絕這段錄影。
+使用官方 Livox SDK2／Driver 2 及 GLIM 感測器指南。實機成功後才鎖定可用版本；
+目前未認證任何裝置／韌體組合。保留逐點擷取時間、點與 IMU 單位及裝置診斷。
 
-### 方法
+確認加速度單位是 g 或 m/s²。GLIM 指南記載 Livox 的縮放設定；若上游已轉換，
+不要再次縮放。SLAM 前先確認 IMU／LiDAR 外參及時間起點。
+PTP 可以同步 MID-360 與主機，不會同步 MAX2 曝光。
 
-將 MAX2 與 LiDAR 剛性固定在一起，錄約 30 秒：開頭與結尾保持靜止，中間繞三個軸
-轉動，然後執行 `tools/splatrig-ros calibrate-gyro <capture> --output <dir>`。
-MAX2 的 GPMF 陀螺儀（GYRO，約 790 Hz，ORIN `ZXY`）與 Mid-360S IMU（200 Hz）量測
-同一個轉動：時鐘偏移以 |ω| 相關性最大化求得，再以旋轉後的向量殘差精修；旋轉為
-Σ l cᵀ 的正交極分解因子，拒絕鏡射並回報最弱的奇異值。兩邊陀螺儀都先做 ±4 ms
-視窗平均；單純線性內插會讓偏移偏向內插雜訊較小的取樣相位，誤差最多 1.6 ms。
+已提供的記錄器接受 nav_msgs/Odometry：
 
-MAX2 影像軸相對 GPMF 軸的關係已確認一次：在靜止全景中依四個水平候選方向投影
-LiDAR 深度邊緣，結果為前方 = −Y、下方 = −Z、右方 = −X（儲存順序 Z、X、Y）。
-IORI 全程為單位旋轉，代表儲存的影像方向固定於相機。
+```sh
+splatrig record-poses --output runs/live-poses.jsonl \
+  --topic /your/odometry --world-frame odom --rig-frame imu
+```
 
-`process-capture --calibration calibration.json` 會使用該旋轉，並對每段錄製重新做
-|ω| 相關以取得該段的時鐘偏移；相關性低於 0.9 時改用錄影指令時間並註明。
-LiDAR datagram 的錄製（例如手機 bundle）則會直接拒絕：它只靠檔名認出影片，而 MAX2
-在格式化或換卡後會重複使用檔名，相關性低可能代表拿到錯的影片。2026-12-07 兩段手機
-掃描配上正確影片時分別是 0.998 與 0.999；配上另一段掃描的影片時只有 0.40，10 秒內就被
-拒絕，沒有寫出資料集。
-相機位移由同一段錄影的加速度計算出。設備鎖死時，兩點測到的比力相差 α×r + ω×(ω×r)；
-重力和設備本身的加速度會互相抵消。計算步驟：
-- 兩個加速度計都取 ±15 ms 的盒狀平均。
-- MAX2 的讀數轉到 LiDAR 座標軸，並依時鐘偏移對齊時間。
-- α 由 Mid-360 陀螺儀的中央差分求得。
-- 以最小平方法解出 r（MAX2 IMU 減 Mid-360 IMU），同時解出一個固定的偏差差值。
-- 相機位移 = r 加上 Mid-360 IMU 在 LiDAR 座標中的位置。
+先載入 ROS 2 環境，並將 SplatRig 安裝在能載入 ROS Python 套件的環境。
+實際 topic 與 frame 名稱以 SLAM 設定為準，上述只是範例。
+記錄器要求 frame 完全吻合，使用訊息擷取時間、逐筆 flush，時間重複或倒退
+時停止，不會暗中執行 TF 轉換。
 
-以下三個條件都成立時才採用結果：
-- 錄影前後兩半各自算出的 r 相差在 2 cm 內；
-- 殘差小於訊號的一半；
-- 每個方向都有轉到。
+`record-poses` 會儲存即時里程計供診斷。重建時，`process-capture` 匯入帶時間戳記的點，
+並從離線 GLIM 取得完整位姿歷史。若後續修正軌跡，要[同步重建地圖和照片位姿](ARCHITECTURE.zh-TW.md#時間位姿與軌跡修正)。
 
-否則 `camera_offset_m` 為 null，原因寫在 `lever_arm.reason`。沒有給 `--camera-offset`
-時，`process-capture` 會使用 `camera_offset_m`；在介面按 **Use as calibration** 後也會
-自動填入。以下兩點尚未建模，所以輸出仍標示為暫定：
-- 用 MAX2 的 IMU 位置代替鏡頭中心，兩者在相機內部的距離（約 1–3 cm）未知；
-- Mid-360 IMU 的位置採用 Mid-360 公開的數值，尚未針對 Mid-360S 確認。
+## 本機 MID-360S 啟用紀錄
 
-第一個安裝的量測結果：|ω| 相關性 0.9996，殘差為訊號 RMS 的 2.2%，相機影片時間比
-錄影指令確認晚 95.8 ms；最弱的軸幾乎沒有轉動（奇異值比 0.013）。合成資料下，
-此方法求得的偏移誤差在 0.2 ms 內、旋轉誤差在 0.04° 內。目視檢查轉動過程中，
-重投影的 LiDAR 深度邊緣都落在靜態結構上；這並非量化後的精度。
+在 Ubuntu 24.04、ROS 2 Jazzy、Livox SDK2 及 livox_ros_driver2 1.2.8 上啟用了一台
+Mid-360S（裝置韌體 35.01.01.08）。此紀錄確認資料串流與 PTP 時間同步。
+後續錄製和校正實驗見[測試紀錄](LOCAL_TESTS.zh-TW.md)。
 
-第二次安裝（2026-11-16，35 秒旋轉錄影）：
-- 陀螺儀：|ω| 相關性 0.998，殘差 4.5%，最弱軸 0.081。
-- 相機位移 (−0.073, 0.020, 0.074) m，也就是 MAX2 在 LiDAR 後上方。
-  - 前後兩半相差 3.6 mm。
-  - 加速度殘差 0.065（訊號 RMS 0.259 m/s²）。
-  - 方向強度 0.90。
-- 以全景照片獨立驗證：
-  - 方法：把 4 m 內的 LiDAR 深度邊緣投影到 14 張關鍵幀全景，計算邊緣處的影像梯度。
-  - 分數：此位移 2.44，「正上方」(0, 0, 0.083) 為 2.17，零位移 1.56。
-  - 以 2 cm 間距的網格搜尋，最佳值在 (−0.08, 0.02, 0.10)。X、Y 一致；Z 高 2.6 cm，
-    在未建模的 IMU 與鏡頭距離範圍內。
-- 模擬的剛體旋轉中，解算誤差在 3 mm 內。
+- **確認型號。** 探測回應回報 dev_type 35（Mid-360S），不是 9（MID-360）。
+  請使用驅動的 `MID360s_config.json` 與 `msg_MID360s_launch.py`；若使用 MID-360
+  設定，SDK 會回應探測卻不開啟資料埠，也不顯示錯誤。
+- **網路。** LiDAR 網卡設定裝置網段的固定主機位址（出廠預設主機為 192.168.1.50；
+  裝置為 192.168.1.1XX，XX 為序號末兩碼），且不設預設路由。將此位址填入所有
+  `host_ip` 欄位、裝置位址填入 `lidar_configs`，再重新編譯以更新安裝目錄中的副本。
+- **編譯環境。** 編譯或執行 ROS 前先停用 conda，讓 CMake 與 ros2 使用系統 Python。
+  CMake 4.x 需以 `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` 設定 Livox SDK2，再執行
+  `sudo make install && sudo ldconfig`。
+- **時間同步。** 未同步時封包 `time_type` 為 0，裝置時鐘從開機起算，驅動會改用
+  主機收包時間取代裝置時間戳。linuxptp 4.0 預設送出 PTP v2.1，裝置會忽略
+  （HMS 警告 0x0403）。只執行一個主時鐘：
 
-第三次安裝（2026-12-02，介面引導式校正，錄影 73 秒）：
-- 陀螺儀：|ω| 相關性 0.9988，殘差 4.2%，最弱軸 0.285。
-  - 第一次安裝的最弱軸為 0.013，第二次為 0.081：引導中「再多轉一點」的步驟有效。
-  - 時鐘比錄影指令回應晚 97.8 ms。
-- 安裝方向：MAX2 正立，前鏡頭朝 LiDAR −Y，與第二次安裝差 90°。
-- 相機位移 (0.012, −0.004, 0.128) m，幾乎在 LiDAR 正上方。
-  - 前後兩半相差 5.0 mm。
-  - 加速度殘差 0.106（訊號 RMS 0.363 m/s²）。
-  - 方向強度 0.62。
-- 以一段 21 秒、走 3 m 的掃描獨立驗證（14 張關鍵幀全景、112 張影像），方法同上，
-  深度邊緣取 5 m 內：
-  - 分數：此位移 2.24，(0, 0, 0.083) 為 1.97，第二次安裝的位移 1.84，零位移 1.48。
-  - Z 方向的分數在量到的 12.8 cm 處最高。
-  - 先以 2 cm、再以 5 mm 間距搜尋，最佳值在 (0.012, 0.016, 0.123)：X 一致，Y 差
-    2 cm，Z 差 0.5 cm。
+  ```sh
+  sudo ptp4l -i "$LIDAR_NIC" -S -m --ptp_minor_version 0
+  ```
+
+  不要同時執行 gPTP 主時鐘（HMS 0x040A）。以裝置內部狀態（`time_sync_type`、
+  `last_sync_time`）及封包 `time_type` 確認同步。此網卡僅提供軟體時間戳。
+- **靜止時觀察。** 點雲 10.000 Hz，每則約 20,000 點，逐點偏移涵蓋 0–100 ms；
+  IMU 200 Hz，加速度單位為 g（大小約 0.99）；約一半的點為 (0, 0, 0) 無回波項目。
+  同步後 IMU 時間戳間隔在約 4.26 與 5.78 ms 間交替，並非固定 5 ms；
+  此規律仍需較長錄製確認。
+- **第一段錄製。** 59.3 秒靜止 bag（230 MiB）沒有幀或 IMU 空缺：592 幀、
+  每秒 199,996 點、IMU 199.999 Hz。IMU 收包延遲為 0.72／0.99／1.25 ms
+  （p1／p50／p99），每 5 秒最小值的趨勢為 −0.86 ppm，符合 PTP 全程鎖定。
+  52.1% 的點為無回波項目。匯入方式：
+
+  ```sh
+  conda deactivate
+  source /opt/ros/jazzy/setup.bash && source ~/ws_livox/install/setup.bash
+  tools/splatrig-ros import-livox "$HOME/captures/scan/lidar" --output runs/scan-lidar
+  ```
+
+</details>
+
+<details>
+<summary>MAX2 預覽、時間檢查與驗收路線</summary>
+
+## 新設備的 MAX2 檢查
+
+在預定韌體與主機上一起確認：
+
+1. 選定的 360 模式可以同時錄影與預覽。
+2. 已掌握預覽尺寸、投影、緩衝、掉幀與 PTS。
+3. 原始 .360 分段與 GPMF 可完整保存並可重現解碼。
+4. 預覽與原始錄影可透過明確時鐘模型配對。
+5. 實體支架轉動時，輸出影像座標仍符合校正。
+
+Open GoPro 支援 MAX2，FAQ 指出原始 metadata 需等檔案儲存後才能取得，
+且指令執行不是確定性的同步。掃描時用 rig 位姿推算相機軌跡，
+停止後從原始錄影精修高解析影像配對；線上預覽位姿維持暫定狀態。
+
+以受控旋轉序列測試 Labs NROT 與接縫深度控制。移除旋轉防震不代表相機
+已完全符合中心投影，也不會自動移除 rolling shutter 或接縫視差。
+先檢查近物與接縫，再信任投影深度。
+
+### 本機 MAX2 預覽檢查
+
+以 USB 測試一台 MAX2（韌體 H24.02.01.22.00，Open GoPro 2.0）。它會以 CDC-NCM
+網路介面出現；請為它建立 DHCP 連線並且不設預設路由（`ipv4.never-default yes`）。
+相機在該網段的 `.51` 位址、8080 埠提供 HTTP。測試順序：開啟有線控制、載入錄影
+預設、開始預覽串流、錄影約 10 秒，再停止、載回拍照預設並釋放控制。相機忙碌時
+載入預設回傳 HTTP 500，閒置後即成功。
+
+- 預覽：透過 UDP 8554 埠的 MPEG-TS，HEVC Main 1408×704、29.97 fps，另含音訊串流。
+  畫面是**左右並排、未拼接的兩個魚眼圓**，不是 equirectangular。
+  從串流中途開始解碼時，在下一個關鍵幀前會回報缺少參考幀。
+- 錄影時預覽：持續 30 fps，但開始錄影時中斷約 1.9 秒、停止時中斷約 1.2 秒。
+- 預覽 PTS 在中斷期間保持連續，因此預覽時間戳不是實際時間，不能用於時間配對。
+- 錄影存為 `.360` 檔。後續[處理實驗](#處理錄製資料)已測試解碼，近物拼接和曝光同步仍需獨立檢查。
+
+## 室內外驗收掃描
+
+使用小房間、長走廊、建築外圍及室內走到室外的連續路線；涵蓋重訪、
+轉彎、快慢移動、素面牆、玻璃與移動物體。記錄封包／影像遺失、校時殘差、
+延遲、軌跡缺口、閉環修正與資源使用。
+
+影像重投影、保留影像的渲染品質及 LiDAR 表面對齊分別驗證。
+模型外觀不代表尺寸精準，AnyReplica 的位姿實驗可作為這項區分的參考。
+
+</details>
 
 ## 官方與原始來源
 

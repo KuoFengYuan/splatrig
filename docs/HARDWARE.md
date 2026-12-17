@@ -2,23 +2,7 @@
 
 **English** | [繁體中文](HARDWARE.zh-TW.md)
 
-This guide covers handheld GoPro MAX2 and Livox Mid-360S acquisition,
-calibration and processing. See the [user guide](USAGE.md) for the operator
-workflow and the [architecture](ARCHITECTURE.md) for data and process boundaries.
-Short device trials and offline replays exist. Long-run reliability and
-independent accuracy measurements remain open.
-
-## Responsibilities
-
-| Part | Responsibility | Current status |
-| --- | --- | --- |
-| Mid-360S, IMU and Livox Driver 2 | Per-point timing, inertial data and PTP | ROS 2 recording and bag import tested. Adapters can also read raw datagrams. |
-| GLIM | Live map and offline trajectory | Runs externally. Processing imports the offline result. |
-| ROS odometry recorder | Save a configured Odometry topic | Message conversion tested. Live subscription pending. |
-| MAX2, GPMF and ffmpeg | Preview, recording, download, decoding and PINHOLE views | Tested with recorded media. Check exposure timing and near-object seams. |
-| SplatRig core | Pose association, replay and COLMAP export | The offline demo runs without ROS. |
-| CPU mesh worker | Standalone surfaces and depth images | Optional `mesh` extra. Physical accuracy pending. |
-| LichtFeld Studio | Training, scoring and viewing scenes | External program launched from the console or CLI. |
+[Install](#rig-installation) · [Start](#one-command-start) · [Calibrate](#guided-calibration-in-the-console) · [Process](#process-a-recording) · [User guide](USAGE.md)
 
 ## Rig installation
 
@@ -126,331 +110,75 @@ python3 -m venv .venv
 The launcher looks for `.venv/bin/python`. Set `SPLATRIG_MESH_PYTHON` to
 select another interpreter with the [mesh extra](DEPTH.md).
 
-## Rig and compute
-
-Mount both sensors on one rigid bracket with clear sight lines and repeatable
-mounting positions. Determine T_rig_lidar and T_rig_camera from calibration;
-the tracked frame may be the IMU rather than the LiDAR optical origin.
-Recheck calibration after remounting.
-
-Start integration on an Ubuntu laptop/workstation. Measure processing, recording,
-preview and power load together before selecting a compact computer or Jetson.
-Use the power requirements in each device's manual.
-
-The MID-360 has 360° horizontal and 59° vertical coverage. MAX2's visible sphere is
-larger than the LiDAR depth coverage. Missing depth must stay invalid; plan height
-and tilt changes for coverage. The live view colors points by height or
-intensity; datasets take point colors from the panoramas (see dataset quality
-steps), which depends on camera timing and has no occlusion test.
-
-## MID-360 and GLIM
-
-Use official Livox SDK2 / Driver 2 and the GLIM sensor setup guide. Lock working
-versions only after an actual device run; no device/firmware combination is
-currently certified here. Preserve per-point acquisition timestamps, point units,
-IMU units and device diagnostics.
-
-Check whether acceleration is reported in g or m/s². GLIM's sensor guide notes
-the Livox scaling setting; do not apply it twice if an upstream adapter already
-converted the data. Check IMU/LiDAR extrinsics and timestamp origins before SLAM.
-PTP can synchronize MID-360 with the host; it does not synchronize MAX2 exposures.
-
-The included recorder accepts nav_msgs/Odometry:
-
-```sh
-splatrig record-poses --output runs/live-poses.jsonl \
-  --topic /your/odometry --world-frame odom --rig-frame imu
-```
-
-Source the ROS 2 environment and install SplatRig into an environment where its
-Python packages are available. Read the actual topic and frame IDs from your
-SLAM configuration; the names above are examples. The recorder requires an exact
-frame match, uses message acquisition stamps, flushes each accepted pose, and
-stops on repeated/backwards time. It does not perform a hidden TF conversion.
-
-`record-poses` saves live odometry for diagnostics. For reconstruction,
-`process-capture` imports the timed points and obtains the pose history from
-an offline GLIM run. If a later correction changes the trajectory, [rebuild
-both the map and photo poses](ARCHITECTURE.md#time-poses-and-corrections).
-
-## Local MID-360S bring-up record
-
-One Mid-360S was brought up on Ubuntu 24.04 with ROS 2 Jazzy, Livox SDK2 and
-livox_ros_driver2 1.2.8 (device firmware 35.01.01.08). This established data flow
-and PTP time synchronization. Later capture and calibration trials appear in the
-[test record](LOCAL_TESTS.md).
-
-- **Identify the model.** The discovery reply reported dev_type 35 (Mid-360S), not
-  9 (MID-360). Use the driver's `MID360s_config.json` and `msg_MID360s_launch.py`;
-  with the MID-360 configuration the SDK answers discovery but never opens data
-  ports and prints no error.
-- **Network.** Give the LiDAR NIC a static host address on the device subnet
-  (factory default host 192.168.1.50; device 192.168.1.1XX from the last two serial
-  digits) with no default route. Put that address in every `host_ip` field and the
-  device address in `lidar_configs`, then rebuild so the installed copy updates.
-- **Build environment.** Deactivate conda before building or running ROS so CMake
-  and ros2 use the system Python. With CMake 4.x, configure Livox SDK2 with
-  `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`, then `sudo make install && sudo ldconfig`.
-- **Time synchronization.** Without sync the packet `time_type` is 0, the device
-  clock counts from power-on, and the driver replaces device stamps with host
-  packet-arrival time. linuxptp 4.0 sends PTP v2.1 by default, which the device
-  ignores (HMS warning 0x0403). Run exactly one master:
-
-  ```sh
-  sudo ptp4l -i <lidar-nic> -S -m --ptp_minor_version 0
-  ```
-
-  Do not also run a gPTP master (HMS 0x040A). The device's internal state
-  (`time_sync_type`, `last_sync_time`) and the packet `time_type` confirm sync.
-  This NIC offered software timestamps only.
-- **Observed while stationary.** Points 10.000 Hz with about 20,000 points per
-  message and per-point offsets spanning 0–100 ms; IMU 200 Hz with acceleration
-  in g (magnitude about 0.99); about half of returned points were (0, 0, 0)
-  no-return entries. After sync, IMU stamps alternated near 4.26 and 5.78 ms
-  rather than a uniform 5 ms; this pattern still needs a longer recording.
-- **First recording.** A 59.3 s stationary bag (230 MiB) had no frame or IMU gaps:
-  592 frames, 199,996 points/s, IMU 199.999 Hz. IMU receive latency was
-  0.72/0.99/1.25 ms (p1/p50/p99) with a −0.86 ppm trend in 5 s minima, consistent
-  with sustained PTP lock. 52.1% of points were no-return entries. Import it with:
-
-  ```sh
-  conda deactivate
-  source /opt/ros/jazzy/setup.bash && source ~/ws_livox/install/setup.bash
-  tools/splatrig-ros import-livox <bag> --output <recording>
-  ```
-
-## MAX2 checks on a new rig
-
-Characterize these together on the intended firmware and host:
-
-1. Recording and preview can run simultaneously in the selected 360 mode.
-2. Preview dimensions, projection, buffering, frame drops and PTS are understood.
-3. Original .360 chapters and GPMF can be retained and decoded reproducibly.
-4. Preview and original media can be associated with an explicit clock model.
-5. Output orientation remains calibrated while the physical rig rotates.
-
-Open GoPro supports MAX2. Its FAQ says recorded metadata becomes available after
-the file is saved, and command execution is not deterministic synchronization.
-Use live rig poses for the online camera trajectory, then refine high-resolution
-frame association from the saved media. Online preview poses remain provisional.
-
-Evaluate Labs NROT and stitch-depth controls in a controlled rotation sequence.
-Removing rotation stabilization alone does not prove a perfectly central camera,
-remove rolling shutter or eliminate stitching parallax. Test near objects and
-seams before trusting projected depths.
-
-### Local MAX2 preview check
-
-One MAX2 (firmware H24.02.01.22.00, Open GoPro 2.0) was tested over USB. It appears
-as a CDC-NCM network interface; give it a DHCP connection with no default route
-(`ipv4.never-default yes`). The camera serves HTTP on port 8080 at the subnet's
-`.51` address. Test sequence: enable wired control, load the video preset, start
-the preview stream, record about 10 s, then stop, reload the photo preset and
-release control. The preset reload returned HTTP 500 while the camera was busy and
-succeeded after it became idle.
-
-- Preview: MPEG-TS over UDP port 8554, HEVC Main 1408×704 at 29.97 fps, plus audio
-  streams. The picture is **two unstitched fisheye circles side by side**, not
-  equirectangular. Decoding joined mid-stream reports missing references until
-  the next keyframe.
-- Preview during recording: frames continued at 30 fps, with gaps of about 1.9 s
-  when recording started and 1.2 s when it stopped.
-- Preview PTS stayed continuous across those gaps, so preview timestamps are not
-  wall-clock time and must not be used for association.
-- Recordings were saved as `.360` files. The [processing trials](#process-a-recording)
-  also exercised decoding. Check stitching at close range and verify exposure
-  timing separately.
-
-## Indoor/outdoor acceptance captures
-
-Use a small room, a long corridor, a building exterior and a continuous
-indoor-to-outdoor walk. Include revisits, turns, slow/fast motion, blank walls,
-glass and moving objects. Record dropped packets/frames, clock residuals,
-latency, trajectory gaps, loop correction and resource use.
-
-Check image reprojection and held-out rendering quality separately from LiDAR
-surface agreement. Model appearance does not establish metric accuracy.
-AnyReplica's pose experiments are useful precedents for this distinction.
-
 ## Live capture console
-
-Commands that need ROS 2 run through `tools/splatrig-ros`, which starts a clean
-environment (no conda), sources ROS 2 and `~/ws_livox` (override with `LIVOX_WS`)
-and appends the repository to the ROS `PYTHONPATH`. Setting `PYTHONPATH=…/src`
-directly after sourcing ROS replaces the ROS entries and hides `rclpy`.
 
 ### One-command start
 
-`tools/splatrig-ros start` runs the start-up checks, starts `livox_ros_driver2`
-(`msg_MID360s_launch.py`, override with `--driver-launch`) unless a driver node is
-already running, then the console with live GLIM (`--no-slam` to skip), and opens
-the Map view in the default browser (`--no-browser`). Ctrl+C stops the console,
-GLIM and a driver it started; a driver that was already running is left alone.
-`tools/splatrig-ros doctor` prints the same checks and exits non-zero on a failure:
+Run `tools/splatrig-ros start` to start the driver if needed, live GLIM and the
+[console](http://127.0.0.1:8090/). Ctrl+C stops the services it launched.
+Use `--no-slam` or `--no-browser` to skip GLIM or browser startup.
 
-- ROS 2 environment, the installed driver configuration and GLIM;
-- the NIC that holds the configured `host_ip`, and whether the LiDAR answers ping;
-- exactly one ptp4l on that NIC with `--ptp_minor_version 0`;
-- a running driver node (reused), the MAX2 USB link and a free console port.
+If startup fails, run `tools/splatrig-ros doctor`. Check ROS 2, the Livox driver,
+GLIM, the LiDAR interface, one `ptp4l` process, MAX2 USB and the console port.
 
-Addresses and the NIC name are read from the installed `MID360s_config.json` and
-the host interfaces, so nothing machine-specific is stored in the repository.
-`sudo tools/install-ptp-service <nic>` installs `splatrig-ptp@<nic>.service`
-(`ptp4l -i <nic> -S -m --ptp_minor_version 0`), bound to that interface so it
-starts at boot or when the USB adapter is plugged in; stop a manually started
-ptp4l first, since exactly one may run (`--remove` uninstalls).
-`tools/splatrig-app --install` adds a "SplatRig" menu entry that runs `start` in a
-terminal and keeps the window open afterwards so messages stay readable.
-`tools/splatrig-ros` passes the desktop session variables through so a browser
-can open. Tested on this machine: doctor, and `start` in an isolated ROS domain
-with a replayed bag (10 Hz odometry, one GLIM, stopped in 1 s); the driver-start
-path, the PTP service and the menu entry are covered by unit tests or file
-validation only, not yet by a cold start.
+<details>
+<summary>ROS environment, PTP service and application menu</summary>
+
+`tools/splatrig-ros` loads ROS 2, `~/ws_livox` (override with `LIVOX_WS`)
+and `~/.config/splatrig/env` in a clean shell. Preserve ROS entries in `PYTHONPATH`.
+
+- The default driver launch file is `msg_MID360s_launch.py`. Override it with `--driver-launch`.
+- Check `MID360s_config.json` and `splatrig-ptp@<nic>.service`. Use one `ptp4l` with `--ptp_minor_version 0`.
+- `tools/splatrig-app --install` adds a terminal launcher. Driver startup, the PTP service and the menu entry still need a cold-start test.
+
+</details>
 
 ### Console details
 
-`splatrig live` serves a local page at http://127.0.0.1:8090/ (localhost only),
-laid out like a phone scanning app.
-- **Full-screen view:** the SLAM map, or the last second of LiDAR points in the
-  sensor frame without SLAM.
-- **Top centre:** the timer and one guidance message.
-- **Right:** a tool rail.
-- **Bottom:** a heading-up mini-map and the round record button.
+[Record a scan](USAGE.md#record-and-process-a-scan) with the round button.
+Coverage estimates use live odometry. Preview timestamps cannot establish exposure time.
 
-The button starts a `ros2 bag record` of the raw Livox topics plus a MAX2 recording
-in a new folder under `~/captures`. Run it
-with the system Python after sourcing ROS 2 and the driver workspace, with ptp4l
-and the driver already running:
+<details>
+<summary>Recording, coverage and motion warnings</summary>
+
+With PTP and the driver already running, start the console directly.
 
 ```sh
 tools/splatrig-ros live            # --gopro none for LiDAR only
 ```
 
-- The page is a monitoring aid. Preview frames are labeled not exposure-timed, and
-  `capture-log.json` records host command times only; LiDAR and camera starts are
-  approximate, not synchronized.
-- POST requests require an `X-SplatRig: 1` header. The server never binds to other
-  interfaces; phone access needs a separate, deliberate setup.
-- **Guidance during a scan** (`scanguide.py`). The console uses GLIM odometry to
-  predict a photo after 0.15 m or 10° and counts it when the turn rate is at
-  most 30°/s. A wait of more than 0.5 s counts as a stretch too fast for photos.
-  [Offline selection](#dataset-quality-steps) also considers recorded exposure.
-  - A short fast turn, such as a corner, costs only that turn's photos. It shows an
-    orange "Turning fast" message. The red message and the red frame come only when
-    a photo has stayed due for 2.5 s.
-  - Coverage: at each photo, the newest scan marks 25 cm cells as seen from the
-    photo's horizontal direction (10° bins). A cell with views spanning 30° or more
-    is covered.
-    - The record button's ring shows the covered share: blue progress below 60%,
-      green from 60%. Low coverage is progress, not a fault, so the ring is never red.
-    - **Coverage** colours the cells from red (one direction) through orange to
-      green, in the map and the mini-map.
-  - Revisits: after 5 m of new ground and 40 s, the console asks for a return to a
-    scanned area so SLAM can correct drift. Coming within 0.8 m of route older than
-    20 s confirms it.
-  - One message is shown at a time, most important first:
-    1. LiDAR or SLAM failures
-    2. too fast for photos for 2.5 s (red), or for a moment (orange)
-    3. no PTP
-    4. MAX2 problems
-    5. back in a scanned area
-    6. return prompt
-    7. nearly too fast
-    8. first-photo hint
-  - A blocking problem while recording draws a red frame around the screen.
-  - A motion meter appears above the button while recording, from 70% of the turn
-    or speed limit. "Nearly too fast" appears from 90%.
-  - The meter and the messages use the turn over 0.7 s, while the photo rule uses
-    0.35 s. Hand tremor turns back and forth and cancels over the longer window; a
-    real turn does not.
-  - The SLAM entry in **Devices** is orange, not red, while GLIM starts.
-  - The guide's numbers predict the dataset; the dataset itself is decided offline.
-- **Tool rail:**
-  - Follow: behind the rig, heading up.
-  - Top view.
-  - Coverage.
-  - Ceiling: hide points more than 1 m above the rig.
-  - Live scan.
-  - Camera: MAX2 preview, picture in picture.
-  - Captures.
+- `live` needs `--slam` for the map. Without it the page shows the latest second of points.
+- Record writes a Livox bag and `capture-log.json` under `~/captures/`. The log records host command times.
+- The server listens on localhost. POST requests require `X-SplatRig: 1`.
+- **Devices** shows the worst sensor status. GLIM startup is orange. Resolve clock or tracking faults first.
+- The console predicts a photo after 0.15 m or 10° at up to 30°/s. A delay over 0.5 s warns of missed frames. At 2.5 s the warning turns red. [Offline selection](#dataset-quality-steps) also uses exposure.
+- The motion bar appears at 70% of the limit and warns at 90%. Display and prediction use 0.7 s and 0.35 s windows respectively.
+- **Coverage** counts 25 cm cells seen across at least 30° in 10° bins. The ring turns green at 60%. After 5 m and 40 s, return within 0.8 m of a route section at least 20 s old.
+- Use **Follow**, **Top view**, **Live scan** or **Camera** to change views. **Ceiling** hides points over 1 m above the rig.
+- After stopping, review coverage and missing video. Select **Use as calibration** or **Make 3DGS dataset**. Jobs run one at a time and pending jobs can be cancelled. Recording and processing cannot overlap.
 
-  **Devices** (top left) lists LiDAR, IMU, clock, MAX2, SLAM and calibration, and
-  its dot shows the worst state.
-- **After Stop**, a review sheet shows:
-  - duration, distance, photos and coverage;
-  - notes on one-sided surfaces, stretches too fast for photos, long walks without
-    returning, and a missing MAX2 video;
-  - one primary action: **Make 3DGS dataset** when a calibration exists, otherwise
-    **Use as calibration**.
+</details>
 
-  **Captures** opens the same sheet for an earlier recording.
-- The two buttons run `calibrate-gyro` (**Use as calibration**) and `process-capture`
-  (**Make 3DGS dataset**), the same functions as the commands. The sheet then shows
-  each step with a progress bar, and the result or the error. Jobs started while
-  another runs wait in line; a waiting job can be removed.
-- **Scans** (`library.py`) lists the recordings like a project library.
-  - **Cards:** cover, name, date, duration, size and status (Not processed,
-    Calibration, Queued, Processing n/9, Dataset ready, Failed), plus tags such as
-    LiDAR only or current calibration.
-  - **Cover:** the live map snapshot taken at Stop, or else the dataset's first photo.
-  - **Names:** automatic names ("Monday afternoon scan") are numbered when they
-    repeat; a scan can be renamed (40 characters).
-  - **Search, sort and filter:** search by name; sort by newest, oldest, name or
-    size; filter by with or without a dataset.
-  - **Select mode** deletes several scans at once.
-  - **Storage line:** recordings, results and free space.
-  - **Where data lives:** captures are not modified. Names, the guide's summary at
-    Stop and covers live in `<output-root>/library/`.
-- **Deleting** moves the capture and its results into `.deleted` folders with a
-  dated marker.
-  - Recently Deleted shows the days left and can recover a scan or delete it for
-    good. Deleting for good asks for DELETE to be typed, and the server refuses an
-    unnamed purge without `all: true`.
-  - Expired scans are removed when the console starts (30 days).
-  - Scans that are recording, processing, waiting, or the current calibration
-    cannot be deleted.
-- **Preview dataset** draws the dataset's coloured points to check alignment by eye.
-  - The scan opens in an overview. A yellow dot marks each capture position, with a
-    line along the walked path; there is no mark per image.
-  - Thumbnails: one per position (its front view, masked pixels tinted red), numbered.
-  - Choosing a position shows its directions (Front, Front right, …, Back up). The
-    eye moves to that camera with its field of view, and the photo is laid over the
-    points with an opacity slider.
-  - Dragging leaves the photo. The selected position turns blue and the photo's
-    viewing pyramid stays drawn, showing where and which way it was taken.
-  - Keys: ← → change position, ↑ ↓ change direction, Esc returns to the overview.
-    Overview, ‹ and › do the same.
-  - The rail shows only Top view, Ceiling, Positions (show or hide the marks) and
-    Points (small, medium or large); map-only tools are hidden.
-  - Behavior:
-    - One job runs at a time, in the background.
-    - The panel shows the current step and then the result or the error.
-    - Jobs are refused while recording, and Record is refused while a job runs.
-  - Output:
-    - The desktop launcher, `start` and `live` use `runs/` in the SplatRig project.
-      A standalone wheel without a checkout uses `runs/` in the working directory.
-      Pass `--output-root` to choose a different folder.
-    - Existing results stay in place. To open the previous library, run
-      `tools/splatrig-ros start --output-root ~/splatrig-runs`.
-    - The calibration goes in `calibration-<capture>`, the dataset in `<capture>`,
-      and a scene trained from it in the same folder, as `<capture>/splat`.
-    - A repeated run gets `-2`, `-3`; nothing is overwritten.
-  - Saved settings:
-    - The newest calibration and camera offset are kept in
-      `<output-root>/console.json`.
-    - With the default recording and output folders, the console reads the previous
-      `~/splatrig-runs/console.json` if `runs/console.json` is missing. It saves
-      changes only in `runs/console.json`.
-    - They draw the camera pose in the Map view right away.
-    - A restarted console uses them, unless `--calibration` or `--camera-offset` is
-      given. A value given that way becomes the saved one.
-  - Stopping the console mid-job publishes nothing and names the leftover
-    `.<name>-work` folder.
-  - Checked through the API and the page with the 35 s rotation capture of
+<details>
+<summary>Scan library, deletion, previews and output paths</summary>
+
+- In **Scans**, search, sort, filter, rename (40 characters) or select multiple scans. Covers, names and summaries stay under `<output-root>/library/`.
+- **Recently Deleted** retains recordings and results for 30 days. Permanent deletion requires `DELETE`. Active, queued and current calibration scans are protected.
+- **Preview dataset** overlays a photo on the point cloud. Red pixels are masked. Switch position with ← → and direction with ↑ ↓. Esc returns to the overview.
+- See [output paths](USAGE.md#find-your-results). A standalone wheel uses the working directory's `runs/` if `SPLATRIG_REPO` is unset. Use `--output-root ~/splatrig-runs` for a legacy library.
+- The console saves calibration and offset in `console.json`. With default paths it can read legacy settings when the new file is absent. `--calibration` and `--camera-offset` update the saved values.
+- An interrupted job leaves a hidden `.<name>-work` directory.
+- Checked through the API and the page with the 35 s rotation capture of
     2026-11-16:
     - Calibration took 13 s, with gyro correlation 0.998.
     - The dataset took 77 s: 14 frames, 70 images, 270 frames skipped as too fast,
       and no masks, because the rig travelled 0.82 m.
+
+</details>
+
+<details>
+<summary>Live GLIM, map updates and recovery</summary>
+
 - With the MAX2 preview running, ~380 KB Livox frames overflowed the 208 KiB default
   UDP receive buffer and best-effort DDS dropped whole frames (1–3 Hz). `live`,
   `ros-pointcloud` and the bag recorder they start use the packaged Fast DDS profile
@@ -517,30 +245,20 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
 - `splatrig ros-pointcloud` republishes CustomMsg as PointCloud2 for RViz2/Foxglove
   (no per-point time).
 
+</details>
+
 ### Scans from other recorders
 
-A capture source lets **Scans** list and process folders that another recorder
-wrote beside the console's own, such as the capture bundles of the SplatRig Capture
-phone app. SplatRig does not read their format; the source does, and SplatRig
-calls it (`sources.py`, which also describes what a source provides).
+Set `SPLATRIG_PYTHONPATH` and `SPLATRIG_SOURCES` in `~/.config/splatrig/env`.
+Import through **Scans**. Each source provides its own calibration.
+Keep the matching MAX2 original available.
 
-- **Setup:** the source's package must import in the console's Python. With
-  `tools/splatrig-ros`, put its path in `SPLATRIG_PYTHONPATH` in
-  `~/.config/splatrig/env`. `SPLATRIG_SOURCES` names the source modules, separated
-  by commas. Without it the console tries `splatrig_capture.console` and carries on
-  when that is not installed; a source that fails to import is reported at start.
-- **Listing:** such a scan carries the source's tag (for example iPhone), its
-  duration and walked distance, and the notes the source gives, such as the phone's
-  check that the camera mount has not moved.
-- **Calibration:** each scan brings its own, found by the source. The console's
-  current calibration and camera offset neither apply to it nor change because of
-  it, so **Use as calibration** and the offset fields are not shown. A scan without
-  a calibration, a calibration scan and a scan without MAX2 video are refused with
-  the reason.
-- **Datasets:** **Make 3DGS dataset** runs the source's processing in the same queue
-  and output root, with the steps the source names. A phone bundle's first step
-  copies the `.360` from the MAX2 on USB, found by the file name the phone
-  recorded; the job stops if that video's gyro does not follow the scan.
+<details>
+<summary>Source modules, USB import and media matching</summary>
+
+- [Source modules](../src/splatrig/sources.py) must be importable by the console's Python. Separate module names with commas. The default is `splatrig_capture.console` when installed.
+- **Scans** shows the source, duration and distance. The adapter handles its own calibration and processing in the shared job queue.
+- Missing calibration, calibration-only recordings and missing video block dataset generation. For phone bundles, the gyro fit must also match the MAX2 recording.
 - **How the scan was walked:** once a dataset exists, the scan's page and the
   finished job say when it will train poorly, from the frame selection in
   `process.json` (`quality_notes` in `keyframes.py`):
@@ -586,12 +304,16 @@ calls it (`sources.py`, which also describes what a source provides).
 
   The source that SplatRig Capture will provide is not yet checked.
 
+</details>
+
 ### Training from the console
 
-With LichtFeld Studio available (`SPLATRIG_LICHTFELD`, or `LichtFeld-Studio` on
-PATH; `doctor` reports it under 3DGS training), a scan that has a dataset shows
-**Train 3DGS scene**. Training is a job in the same queue as calibration and
-datasets (`train.py`, `processing.py`).
+Set `SPLATRIG_LICHTFELD` or put `LichtFeld-Studio` on `PATH`.
+Select a dataset and follow [training and scoring](USAGE.md#train-and-evaluate).
+
+<details>
+<summary>Trainer options, storage and restarting a run</summary>
+
 - **What runs:** `LichtFeld-Studio --headless … -d <dataset> -o <work folder>`,
   with every setting below on the command line, so a run does not depend on the
   trainer's defaults. LichtFeld Studio is GPL-3.0; SplatRig starts it as a program
@@ -627,24 +349,7 @@ datasets (`train.py`, `processing.py`).
     `<output-root>/console.json` and offered again, also after a restart.
   - Colour is 8-bit PNG without EXIF. Normal supervision remains unavailable.
   - [Mesh depth and whole-position holdouts](DEPTH.md) are optional and can be combined.
-- **Order:** the button also works while the scan's dataset is being made or
-  waiting. The training then waits in line and takes the newest dataset when it
-  starts. Without a dataset, made or coming, it is refused.
-- **Progress:** load, train, save and score, preceded by mesh generation when selected. The training step is read
-  from the end of the trainer's output about once a second and fills the bar. The
-  trainer reports no steps while it scores.
-- **Output:** `<output-root>/<capture>/splat/`, inside the folder of the dataset it
-  was trained from, with
-  - `splat.ply`, the trained scene (`splat.sog` or `splat.spz` in those formats);
-  - `train.json`: the dataset folder and run it came from, the trainer's path and
-    version, the command, the settings, steps, splats, seconds and whether masks
-    were used;
-  - `train.log`, the trainer's output;
-  - `evaluation/`, the scores (see Scoring below), added once the scene is in place.
-
-  The folder appears only when the trainer succeeded. A failed run leaves
-  `<capture>/.splat-failed` with the log, and the error shows the trainer's last
-  lines. The dataset is read only.
+- Training can queue behind dataset generation. [Output files](USAGE.md#find-your-results) appear after success. For a failed job, check `.splat-failed/train.log`.
 - **Space:** a run is refused when the output root has less free space than
   1 kB per splat allowed: 5 GB at 5 million. At
   5 million splats the scene is 1.2 GB and the trainer's project file
@@ -663,6 +368,12 @@ datasets (`train.py`, `processing.py`).
   computer. It needs a desktop session; otherwise open the path yourself.
 - **Stopping the console** during a training stops the trainer, removes what it
   had written and publishes nothing; `<capture>/.splat-work` keeps the log.
+
+</details>
+
+<details>
+<summary>Scoring, CLI options and measured runtimes</summary>
+
 - **Scoring:** after the scene is in place it is rendered from the camera of every
   Nth photo and compared with the photo (`evaluate.py`). SplatRig does not render:
   `LichtFeld-Studio eval splat.ply -d <dataset> --eval-all` does, with the image
@@ -689,11 +400,7 @@ datasets (`train.py`, `processing.py`).
   - `splatrig evaluate <scene folder>` scores a scene that has no evaluation, such
     as one trained before this step existed (`--every`, `--worst`, `--replace`,
     `--dataset`, `--trainer`).
-- The same from the command line: `splatrig train <dataset> --output <folder>`,
-  with the settings as options (`--iterations`, `--steps-scaler`, `--sh-degree`,
-  `--max-cap`, `--resize`, `--max-width`, `--centralize`, `--export`,
-  `--appearance`, `--mip`, `--mask-mode`, `--no-calibration-correction`,
-  `--no-cpu-cache`, `--depth-mode`, `--holdout-every`, `--score-every`) and `--trainer`, `--keep-project`.
+- Run `splatrig train --help` or `splatrig evaluate --help` for the full option list.
 - Checked on 2026-12-09 with LichtFeld Studio `db1fa62f2` on an RTX 5070, on a
   phone scan of 91 positions (728 images, 1600 px):
   - from the command line with the usual settings: 5,000,000 splats in 386 s, a
@@ -722,7 +429,136 @@ datasets (`train.py`, `processing.py`).
   - Not checked with the real trainer: a training started from the page running
     through its scoring step. The tests cover it with a stand-in trainer.
 
+</details>
+
+## Gyro calibration of the MAX2 mount
+
+### Guided calibration in the console
+
+Connect the MAX2. Open **Devices → Calibrate the rig → Start calibration**.
+
+1. Hold still for three seconds.
+2. Follow the yaw, pitch and roll prompts.
+3. Hold still for two seconds. Wait for **Good calibration** or repeat the weak axis as prompted.
+
+Recalibrate after changing the mount. A successful fit still leaves exposure timing provisional.
+
+<details>
+<summary>Motion thresholds, cancellation and calibration checks</summary>
+
+- The coach uses LiDAR IMU data. Hold below 4°/s. Turn around +Z, +Y and +X in order, accumulating 360° per axis and a peak of at least 90°/s.
+- A weakest-axis ratio below 0.1 prompts extra motion. The fit flags ratios below 0.05.
+- **Good calibration** requires gyro correlation of at least 0.99, no weak axis and a measured offset. The offline fit also checks residuals and the lever arm.
+- Stop or **Cancel calibration** keeps the recording. To use it later, select **Use as calibration**. The guide times out after 120 s.
+
+</details>
+
+### Method
+
+<details>
+<summary>Gyro alignment and lever arm estimation</summary>
+
+With the MAX2 and LiDAR rigidly fixed together, record ~30 s that starts and ends
+still and rotates the rig about all three axes, then run
+`tools/splatrig-ros calibrate-gyro <capture> --output <dir>`. The MAX2 GPMF gyro
+(GYRO, ~790 Hz, ORIN `ZXY`) and the Mid-360S IMU (200 Hz) measure one rotation:
+the clock offset maximizes the correlation of |ω| and is refined with the rotated
+vector residual; the rotation is the orthogonal polar factor of Σ l cᵀ, with
+reflections rejected and the weakest singular value reported. Each gyro is
+averaged over a ±4 ms window; plain linear interpolation biased the offset by up
+to 1.6 ms toward sample phases with less interpolated noise.
+
+The image axes of the MAX2 relative to its GPMF axes were established once by
+projecting LiDAR depth edges into a still panorama for the four horizontal
+candidates: forward = −Y, down = −Z, right = −X (stored order Z, X, Y). IORI was
+identity throughout, so the stored image orientation is fixed to the camera.
+
+`process-capture --calibration calibration.json` uses that rotation and re-runs
+the |ω| correlation on every capture for its own clock offset, falling back to
+the record-command time (and saying so) when the correlation is below 0.9. A
+recording of the LiDAR's datagrams, such as a phone bundle, is refused instead:
+its video is known only by file name, which the MAX2 reuses after its card is
+formatted or swapped, so a weak fit may mean the wrong video. On 2026-12-07 the
+right videos of two phone scans gave 0.998 and 0.999; another scan's video gave
+0.40 and was refused in 10 s, with no dataset written.
+The camera offset comes from the same capture's accelerometers. On a rigid
+mount, the specific forces at two points differ by α×r + ω×(ω×r); gravity and the
+rig's own acceleration cancel. Both accelerometers are box-averaged over ±15 ms,
+the MAX2's is rotated into LiDAR axes and shifted by the clock offset, α is a
+central difference of the Mid-360 gyro, and r (MAX2 IMU minus Mid-360 IMU) is
+solved by least squares with a constant bias difference. The camera offset is r
+plus the Mid-360 IMU position in the LiDAR frame.
+
+The fit is trusted only when:
+- each half of the capture gives an r within 2 cm of the other,
+- the residual is under half of the signal, and
+- every direction was excited.
+
+Otherwise `camera_offset_m` stays null with the reason in `lever_arm.reason`.
+`process-capture` uses `camera_offset_m` when `--camera-offset` is not given. The
+console fills it in after **Use as calibration**. Two things remain unmodeled and
+keep output provisional:
+- the MAX2 IMU stands in for the lens center, and their separation inside the camera
+  (about 1–3 cm) is unknown;
+- the Mid-360 IMU position is the published Mid-360 value, not verified for the
+  Mid-360S.
+
+</details>
+
+<details>
+<summary>Measurements on three mounts</summary>
+
+Measured on the first mount: |ω| correlation 0.9996, residual 2.2% of the signal
+RMS, camera media time 95.8 ms after the record-command acknowledgement; the
+weakest axis was barely excited (singular value ratio 0.013). On synthetic data
+the method recovers the offset within 0.2 ms and the rotation within 0.04°.
+Reprojected LiDAR depth edges stayed on static structures across the rotation by
+visual inspection; this is not a quantified accuracy.
+
+Second mount (2026-11-16, 35 s rotation):
+- Gyroscopes: |ω| correlation 0.998, residual 4.5%, weakest axis 0.081.
+- Camera offset (−0.073, 0.020, 0.074) m: the MAX2 sits behind and above the LiDAR.
+  - The two halves agree within 3.6 mm.
+  - The accelerometer residual is 0.065 of 0.259 m/s² RMS.
+  - Direction strength is 0.90.
+- Independent check against the panoramas:
+  - Method: LiDAR depth edges within 4 m were projected into all 14 keyframe
+    panoramas, scoring image gradient at the edges.
+  - Scores: 2.44 with this offset, 2.17 for "straight above" (0, 0, 0.083) and
+    1.56 for zero.
+  - A 2 cm grid search peaked at (−0.08, 0.02, 0.10). That agrees in X and Y; Z is
+    2.6 cm higher, which is within the unmodeled IMU-to-lens separation.
+- On a simulated rigid rotation the solver recovers r within 3 mm.
+
+Third mount (2026-12-02, guided calibration, 73 s recording):
+- Gyroscopes: |ω| correlation 0.9988, residual 4.2%, weakest axis 0.285.
+  - The first mount's weakest axis was 0.013 and the second's 0.081: the
+    guidance's extra-rotation step works.
+  - Clock 97.8 ms after the record-command acknowledgement.
+- Mount: the MAX2 stands upright, front lens toward LiDAR −Y, 90° from the second
+  mount.
+- Camera offset (0.012, −0.004, 0.128) m, almost straight above the LiDAR.
+  - The two halves agree within 5.0 mm.
+  - The accelerometer residual is 0.106 of 0.363 m/s² RMS.
+  - Direction strength is 0.62.
+- Independent check on a 21 s, 3 m walking scan (14 keyframe panoramas, 112
+  images), using the same edge method with 5 m depth edges:
+  - Scores: 2.24 with this offset, 1.97 for (0, 0, 0.083), 1.84 for the second
+    mount's offset and 1.48 for zero.
+  - The Z profile peaks at the measured 12.8 cm.
+  - A 2 cm grid search, then 5 mm, peaked at (0.012, 0.016, 0.123): X agrees, Y is
+    2 cm off and Z 0.5 cm.
+
+</details>
+
 ## GLIM bridge
+
+`process-capture` runs GLIM offline. For manual replay, use a free ROS domain
+to avoid mixing live and recorded IMU data. Only a corrected `traj_*` history
+can be marked `final`.
+
+<details>
+<summary>Convert a bag and import a trajectory</summary>
 
 GLIM reads PointCloud2 with a per-point time field and not Livox CustomMsg.
 `splatrig glim-bag <bag> --output <dir>` writes `<dir>/bag` with `/livox/points`
@@ -740,7 +576,7 @@ GPU packages target CUDA 12.6/13.1 and were not tried on this RTX 50-series GPU.
 
 ```sh
 splatrig glim-config --output runs/glim-config        # CPU modules, Livox topics, acc_scale
-splatrig glim-bag <bag> --output runs/glim-input
+splatrig glim-bag "$HOME/captures/scan/lidar" --output runs/glim-input
 ROS_DOMAIN_ID=73 ros2 run glim_ros glim_rosbag runs/glim-input/bag --ros-args \
   -p config_path:=$PWD/runs/glim-config -p dump_path:=$PWD/runs/glim-dump -p auto_quit:=true
 splatrig import-trajectory runs/glim-dump/traj_imu.txt --revision 1 --status final \
@@ -753,15 +589,25 @@ On the 59 s stationary bag, GLIM processed the data in 4.4 s and the IMU pose
 stayed within 7.9 mm and 0.31° of its first pose. Stationary drift does not
 establish accuracy while moving.
 
+</details>
+
 ## Process a recording
 
-For a saved capture and matching [calibration](#guided-calibration-in-the-console),
-choose a fresh output path.
+Follow [the processing steps](USAGE.md#process-existing-captures).
+Keep the camera awake during download or supply the original `.360`
+with `--video`. Check `process.json` for timing and excluded samples.
 
-```sh
-tools/splatrig-ros process-capture "$HOME/captures/scan" \
-  --calibration runs/calibration/calibration.json --output runs/scan
-```
+Use `--camera-offset X Y Z` for a measured camera centre in LiDAR metres when
+the accelerometer fit does not supply one. For a manual mount, pair that offset
+with `--camera-ypr YAW PITCH ROLL` in degrees and omit `--calibration`. The
+reference view faces LiDAR +X with image-up along +Z. Yaw turns towards +Y,
+pitch turns up and roll is about the forward axis. In either case the rig
+remains `uncalibrated` and the camera clock `provisional` pending independent
+verification. The job prints each stage to stderr, publishes the directory on
+success and preserves `.<run>-failed` for diagnosis on failure.
+
+<details>
+<summary>Processing stages, clock fit and MAX2 decoding</summary>
 
 1. Import timed points and IMU samples, write a GLIM bag and configuration,
    run GLIM offline on ROS domain 73 by default and import `traj_imu.txt`.
@@ -778,15 +624,6 @@ tools/splatrig-ros process-capture "$HOME/captures/scan" \
    masks. Optional COLMAP refinement precedes any requested [depth maps](DEPTH.md).
    Inspect `process.json` for stages, timing, clock fit and pose source.
 
-Use `--camera-offset X Y Z` for a measured camera centre in LiDAR metres when
-the accelerometer fit does not supply one. For a manual mount, pair that offset
-with `--camera-ypr YAW PITCH ROLL` in degrees and omit `--calibration`. The
-reference view faces LiDAR +X with image-up along +Z. Yaw turns towards +Y,
-pitch turns up and roll is about the forward axis. In either case the rig
-remains `uncalibrated` and the camera clock `provisional` pending independent
-verification. The job prints each stage to stderr, publishes the directory on
-success and preserves `.<run>-failed` for diagnosis on failure.
-
 `splatrig max2-frames scan.360 --output runs/panoramas` rebuilds the equi-angular cubemap from the two
 5888×1920 MAX2 tracks (LEFT/FRONT/RIGHT and DOWN/BACK/TOP; the 64 px lens overlap
 at each split face midline is cut) and converts every Nth original frame to an
@@ -800,7 +637,15 @@ which 33 fell inside the trajectory, 198 cube views and a provisional COLMAP mod
 in 72 s. A yaw search correlating LiDAR reflectivity with panorama brightness was
 ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
 
+</details>
+
 ### Dataset quality steps
+
+By default the selector looks for a frame after 0.15 m or 10° of motion.
+It compares blur over the next 0.5 s. Check `steps.keyframes` in `process.json`.
+
+<details>
+<summary>Frame selection, blur limits and timings</summary>
 
 - **Speed.** `process.json` records the seconds of each stage
   (`seconds_by_stage`). Several stages run on several cores with the same
@@ -901,6 +746,12 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
       with its armrest several times; why is not established.
     - The defaults are unchanged. Not checked: a walking scan, more than 14,000
       iterations, and positions closer than these.
+
+</details>
+
+<details>
+<summary>Near returns, view layout and cube face sampling</summary>
+
 - **Near points.** LiDAR points closer than 0.6 m to the sensor (`--min-range`) are
   left out of the session and `points.ply` and counted in `assembly.json`
   (`points_near_sensor`). These are the operator, the mount and the cable.
@@ -1007,6 +858,12 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
       remains at 5× magnification; the picture lines up across it.
   - Measurements elsewhere in this document that predate this were made on
     pictures read the old way.
+
+</details>
+
+<details>
+<summary>Lens centres and parallax tests</summary>
+
 - **One centre per lens.** The two lenses are 34 mm apart, so the front views and
   the back views are not taken from the same point.
   - Where the number comes from: the recording's factory calibration, GPMF `SHFZ`
@@ -1076,6 +933,12 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     images).
   - With 8 views per frame, `--test-every 8` holds out only front views;
     `--test-every 7` rotates through all of them.
+
+</details>
+
+<details>
+<summary>Rig, operator and people masks</summary>
+
 - **Masks.** `dataset/masks/<image name>` marks pixels to ignore with 0 and usable
   pixels with 255. This is the COLMAP, nerfstudio and LichtFeld convention; train
   LichtFeld with `--mask-mode ignore`. The original 3DGS trainer ignores masks.
@@ -1170,6 +1033,12 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     corridor walked straight can still be mistaken for the rig.
   - `process.json` (`self_mask`) states why no masks were written.
   - `--no-masks` turns masks off.
+
+</details>
+
+<details>
+<summary>COLMAP refinement, depth maps and training trials</summary>
+
 - **Pose refinement from the photographs** (`refine.py`, on by default; `--no-refine`).
   - Why: the LiDAR trajectory with the gyro calibration put each view within about
     1° and a few millimetres. Trained 3DGS needs sub-pixel agreement.
@@ -1262,6 +1131,12 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     - on the same scan after 30k iterations, 30.5 against 32.9 for `fa05c8022`;
     - LPIPS 0.157 against 0.167, and 34.7 PSNR after alignment.
   - Before a long run, check a short run's PSNR with `--eval`.
+
+</details>
+
+<details>
+<summary>Point colours and rotation trial</summary>
+
 - **Point colours.** The map is built with 3 cm voxels, falling back to 5 cm if
   2 million voxels are reached; the fallback is reported. Each voxel remembers the
   time of its closest LiDAR return. Its colour is taken from the panorama nearest
@@ -1288,6 +1163,30 @@ Before the 1 m gate, masks from this capture covered monitors and partitions nea
 the desk as well as the operator, which is why the gate exists. Masks have not yet
 been checked on a walking capture.
 
+</details>
+
+## Device notes
+
+<details>
+<summary>Mounting, sensor coverage and the proposed handheld rig</summary>
+
+## Rig and compute
+
+Mount both sensors on one rigid bracket with clear sight lines and repeatable
+mounting positions. Determine T_rig_lidar and T_rig_camera from calibration;
+the tracked frame may be the IMU rather than the LiDAR optical origin.
+Recheck calibration after remounting.
+
+Start integration on an Ubuntu laptop/workstation. Measure processing, recording,
+preview and power load together before selecting a compact computer or Jetson.
+Use the power requirements in each device's manual.
+
+The MID-360 has 360° horizontal and 59° vertical coverage. MAX2's visible sphere is
+larger than the LiDAR depth coverage. Missing depth must stay invalid; plan height
+and tilt changes for coverage. The live view colors points by height or
+intensity; datasets take point colors from the panoramas (see dataset quality
+steps), which depends on camera timing and has no occlusion test.
+
 ### Planned handheld rig (v3, one-piece print)
 
 Measured from the rig STL (mm, Z up, LiDAR mounting surface at z = 0): the four M3
@@ -1303,128 +1202,146 @@ which lens faces forward. Rotation and per-capture clock still come from
 near the sensor and the operator stays in every panorama, so self-points and
 camera masks need handling before training.
 
-## Gyro calibration of the MAX2 mount
+</details>
 
-### Guided calibration in the console
+<details>
+<summary>Mid-360S network, PTP and ROS odometry</summary>
 
-**Calibrate the rig** asks the operator to turn the rig and calibrates by itself.
-The button is under the message when there is no calibration or a weak one, and
-in **Devices** at all times. It needs the MAX2.
+## MID-360 and GLIM
 
-- **Start calibration** begins a recording named "Rig calibration …". A coach
-  (`calcoach.py`) reads the LiDAR IMU's angular velocity live. A card shows one
-  step at a time:
-  1. hold still for 3 s (below 4°/s);
-  2. turn (about LiDAR +Z), tilt (+Y) and roll (+X), in that order;
-  3. hold still for 2 s.
-- **When a step is done.** Each turn step is done once the gyro has seen 360° of
-  swing about that axis with a peak of at least 90°/s. Bars show each axis.
-  Swings count for any axis at any time.
-- **Weak direction.** The coach sums w wᵀ over moving samples. If the smallest
-  over the largest eigenvalue is still below 0.1, it asks for more about the
-  weakest direction. This is the quantity the calibration reports as its weakest
-  singular value ratio and flags below 0.05.
-- **After the last hold** the console stops the recording itself and starts the
-  same calibration job as **Use as calibration**. The result sheet follows.
-  - It reads "Good calibration" when the gyro correlation is at least 0.99, no
-    axis is weak and the camera offset was measured.
-  - Otherwise it says what was weak and offers **Calibrate again**.
-- **Stopping early.** Stop or **Cancel calibration** ends the guide without
-  calibrating. The recording is kept and can still be used as a calibration.
-  After 120 s without finishing, the console stops the recording.
-- **While calibrating** the speed warnings, the red frame, the motion meter, the
-  tool rail and the mini-map are hidden.
-- **What it checks.** The coach only checks motion. The calibration still checks
-  the gyro correlation, the residual and the lever arm offline, and it can still
-  refuse the capture.
+Use official Livox SDK2 / Driver 2 and the GLIM sensor setup guide. Lock working
+versions only after an actual device run; no device/firmware combination is
+currently certified here. Preserve per-point acquisition timestamps, point units,
+IMU units and device diagnostics.
 
-### Method
+Check whether acceleration is reported in g or m/s². GLIM's sensor guide notes
+the Livox scaling setting; do not apply it twice if an upstream adapter already
+converted the data. Check IMU/LiDAR extrinsics and timestamp origins before SLAM.
+PTP can synchronize MID-360 with the host; it does not synchronize MAX2 exposures.
 
-With the MAX2 and LiDAR rigidly fixed together, record ~30 s that starts and ends
-still and rotates the rig about all three axes, then run
-`tools/splatrig-ros calibrate-gyro <capture> --output <dir>`. The MAX2 GPMF gyro
-(GYRO, ~790 Hz, ORIN `ZXY`) and the Mid-360S IMU (200 Hz) measure one rotation:
-the clock offset maximizes the correlation of |ω| and is refined with the rotated
-vector residual; the rotation is the orthogonal polar factor of Σ l cᵀ, with
-reflections rejected and the weakest singular value reported. Each gyro is
-averaged over a ±4 ms window; plain linear interpolation biased the offset by up
-to 1.6 ms toward sample phases with less interpolated noise.
+The included recorder accepts nav_msgs/Odometry:
 
-The image axes of the MAX2 relative to its GPMF axes were established once by
-projecting LiDAR depth edges into a still panorama for the four horizontal
-candidates: forward = −Y, down = −Z, right = −X (stored order Z, X, Y). IORI was
-identity throughout, so the stored image orientation is fixed to the camera.
+```sh
+splatrig record-poses --output runs/live-poses.jsonl \
+  --topic /your/odometry --world-frame odom --rig-frame imu
+```
 
-`process-capture --calibration calibration.json` uses that rotation and re-runs
-the |ω| correlation on every capture for its own clock offset, falling back to
-the record-command time (and saying so) when the correlation is below 0.9. A
-recording of the LiDAR's datagrams, such as a phone bundle, is refused instead:
-its video is known only by file name, which the MAX2 reuses after its card is
-formatted or swapped, so a weak fit may mean the wrong video. On 2026-12-07 the
-right videos of two phone scans gave 0.998 and 0.999; another scan's video gave
-0.40 and was refused in 10 s, with no dataset written.
-The camera offset comes from the same capture's accelerometers. On a rigid
-mount, the specific forces at two points differ by α×r + ω×(ω×r); gravity and the
-rig's own acceleration cancel. Both accelerometers are box-averaged over ±15 ms,
-the MAX2's is rotated into LiDAR axes and shifted by the clock offset, α is a
-central difference of the Mid-360 gyro, and r (MAX2 IMU minus Mid-360 IMU) is
-solved by least squares with a constant bias difference. The camera offset is r
-plus the Mid-360 IMU position in the LiDAR frame.
+Source the ROS 2 environment and install SplatRig into an environment where its
+Python packages are available. Read the actual topic and frame IDs from your
+SLAM configuration; the names above are examples. The recorder requires an exact
+frame match, uses message acquisition stamps, flushes each accepted pose, and
+stops on repeated/backwards time. It does not perform a hidden TF conversion.
 
-The fit is trusted only when:
-- each half of the capture gives an r within 2 cm of the other,
-- the residual is under half of the signal, and
-- every direction was excited.
+`record-poses` saves live odometry for diagnostics. For reconstruction,
+`process-capture` imports the timed points and obtains the pose history from
+an offline GLIM run. If a later correction changes the trajectory, [rebuild
+both the map and photo poses](ARCHITECTURE.md#time-poses-and-corrections).
 
-Otherwise `camera_offset_m` stays null with the reason in `lever_arm.reason`.
-`process-capture` uses `camera_offset_m` when `--camera-offset` is not given. The
-console fills it in after **Use as calibration**. Two things remain unmodeled and
-keep output provisional:
-- the MAX2 IMU stands in for the lens center, and their separation inside the camera
-  (about 1–3 cm) is unknown;
-- the Mid-360 IMU position is the published Mid-360 value, not verified for the
-  Mid-360S.
+## Local MID-360S bring-up record
 
-Measured on the first mount: |ω| correlation 0.9996, residual 2.2% of the signal
-RMS, camera media time 95.8 ms after the record-command acknowledgement; the
-weakest axis was barely excited (singular value ratio 0.013). On synthetic data
-the method recovers the offset within 0.2 ms and the rotation within 0.04°.
-Reprojected LiDAR depth edges stayed on static structures across the rotation by
-visual inspection; this is not a quantified accuracy.
+One Mid-360S was brought up on Ubuntu 24.04 with ROS 2 Jazzy, Livox SDK2 and
+livox_ros_driver2 1.2.8 (device firmware 35.01.01.08). This established data flow
+and PTP time synchronization. Later capture and calibration trials appear in the
+[test record](LOCAL_TESTS.md).
 
-Second mount (2026-11-16, 35 s rotation):
-- Gyroscopes: |ω| correlation 0.998, residual 4.5%, weakest axis 0.081.
-- Camera offset (−0.073, 0.020, 0.074) m: the MAX2 sits behind and above the LiDAR.
-  - The two halves agree within 3.6 mm.
-  - The accelerometer residual is 0.065 of 0.259 m/s² RMS.
-  - Direction strength is 0.90.
-- Independent check against the panoramas:
-  - Method: LiDAR depth edges within 4 m were projected into all 14 keyframe
-    panoramas, scoring image gradient at the edges.
-  - Scores: 2.44 with this offset, 2.17 for "straight above" (0, 0, 0.083) and
-    1.56 for zero.
-  - A 2 cm grid search peaked at (−0.08, 0.02, 0.10). That agrees in X and Y; Z is
-    2.6 cm higher, which is within the unmodeled IMU-to-lens separation.
-- On a simulated rigid rotation the solver recovers r within 3 mm.
+- **Identify the model.** The discovery reply reported dev_type 35 (Mid-360S), not
+  9 (MID-360). Use the driver's `MID360s_config.json` and `msg_MID360s_launch.py`;
+  with the MID-360 configuration the SDK answers discovery but never opens data
+  ports and prints no error.
+- **Network.** Give the LiDAR NIC a static host address on the device subnet
+  (factory default host 192.168.1.50; device 192.168.1.1XX from the last two serial
+  digits) with no default route. Put that address in every `host_ip` field and the
+  device address in `lidar_configs`, then rebuild so the installed copy updates.
+- **Build environment.** Deactivate conda before building or running ROS so CMake
+  and ros2 use the system Python. With CMake 4.x, configure Livox SDK2 with
+  `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`, then `sudo make install && sudo ldconfig`.
+- **Time synchronization.** Without sync the packet `time_type` is 0, the device
+  clock counts from power-on, and the driver replaces device stamps with host
+  packet-arrival time. linuxptp 4.0 sends PTP v2.1 by default, which the device
+  ignores (HMS warning 0x0403). Run exactly one master:
 
-Third mount (2026-12-02, guided calibration, 73 s recording):
-- Gyroscopes: |ω| correlation 0.9988, residual 4.2%, weakest axis 0.285.
-  - The first mount's weakest axis was 0.013 and the second's 0.081: the
-    guidance's extra-rotation step works.
-  - Clock 97.8 ms after the record-command acknowledgement.
-- Mount: the MAX2 stands upright, front lens toward LiDAR −Y, 90° from the second
-  mount.
-- Camera offset (0.012, −0.004, 0.128) m, almost straight above the LiDAR.
-  - The two halves agree within 5.0 mm.
-  - The accelerometer residual is 0.106 of 0.363 m/s² RMS.
-  - Direction strength is 0.62.
-- Independent check on a 21 s, 3 m walking scan (14 keyframe panoramas, 112
-  images), using the same edge method with 5 m depth edges:
-  - Scores: 2.24 with this offset, 1.97 for (0, 0, 0.083), 1.84 for the second
-    mount's offset and 1.48 for zero.
-  - The Z profile peaks at the measured 12.8 cm.
-  - A 2 cm grid search, then 5 mm, peaked at (0.012, 0.016, 0.123): X agrees, Y is
-    2 cm off and Z 0.5 cm.
+  ```sh
+  sudo ptp4l -i "$LIDAR_NIC" -S -m --ptp_minor_version 0
+  ```
+
+  Do not also run a gPTP master (HMS 0x040A). The device's internal state
+  (`time_sync_type`, `last_sync_time`) and the packet `time_type` confirm sync.
+  This NIC offered software timestamps only.
+- **Observed while stationary.** Points 10.000 Hz with about 20,000 points per
+  message and per-point offsets spanning 0–100 ms; IMU 200 Hz with acceleration
+  in g (magnitude about 0.99); about half of returned points were (0, 0, 0)
+  no-return entries. After sync, IMU stamps alternated near 4.26 and 5.78 ms
+  rather than a uniform 5 ms; this pattern still needs a longer recording.
+- **First recording.** A 59.3 s stationary bag (230 MiB) had no frame or IMU gaps:
+  592 frames, 199,996 points/s, IMU 199.999 Hz. IMU receive latency was
+  0.72/0.99/1.25 ms (p1/p50/p99) with a −0.86 ppm trend in 5 s minima, consistent
+  with sustained PTP lock. 52.1% of points were no-return entries. Import it with:
+
+  ```sh
+  conda deactivate
+  source /opt/ros/jazzy/setup.bash && source ~/ws_livox/install/setup.bash
+  tools/splatrig-ros import-livox "$HOME/captures/scan/lidar" --output runs/scan-lidar
+  ```
+
+</details>
+
+<details>
+<summary>MAX2 preview, timing checks and test routes</summary>
+
+## MAX2 checks on a new rig
+
+Characterize these together on the intended firmware and host:
+
+1. Recording and preview can run simultaneously in the selected 360 mode.
+2. Preview dimensions, projection, buffering, frame drops and PTS are understood.
+3. Original .360 chapters and GPMF can be retained and decoded reproducibly.
+4. Preview and original media can be associated with an explicit clock model.
+5. Output orientation remains calibrated while the physical rig rotates.
+
+Open GoPro supports MAX2. Its FAQ says recorded metadata becomes available after
+the file is saved, and command execution is not deterministic synchronization.
+Use live rig poses for the online camera trajectory, then refine high-resolution
+frame association from the saved media. Online preview poses remain provisional.
+
+Evaluate Labs NROT and stitch-depth controls in a controlled rotation sequence.
+Removing rotation stabilization alone does not prove a perfectly central camera,
+remove rolling shutter or eliminate stitching parallax. Test near objects and
+seams before trusting projected depths.
+
+### Local MAX2 preview check
+
+One MAX2 (firmware H24.02.01.22.00, Open GoPro 2.0) was tested over USB. It appears
+as a CDC-NCM network interface; give it a DHCP connection with no default route
+(`ipv4.never-default yes`). The camera serves HTTP on port 8080 at the subnet's
+`.51` address. Test sequence: enable wired control, load the video preset, start
+the preview stream, record about 10 s, then stop, reload the photo preset and
+release control. The preset reload returned HTTP 500 while the camera was busy and
+succeeded after it became idle.
+
+- Preview: MPEG-TS over UDP port 8554, HEVC Main 1408×704 at 29.97 fps, plus audio
+  streams. The picture is **two unstitched fisheye circles side by side**, not
+  equirectangular. Decoding joined mid-stream reports missing references until
+  the next keyframe.
+- Preview during recording: frames continued at 30 fps, with gaps of about 1.9 s
+  when recording started and 1.2 s when it stopped.
+- Preview PTS stayed continuous across those gaps, so preview timestamps are not
+  wall-clock time and must not be used for association.
+- Recordings were saved as `.360` files. The [processing trials](#process-a-recording)
+  also exercised decoding. Check stitching at close range and verify exposure
+  timing separately.
+
+## Indoor/outdoor acceptance captures
+
+Use a small room, a long corridor, a building exterior and a continuous
+indoor-to-outdoor walk. Include revisits, turns, slow/fast motion, blank walls,
+glass and moving objects. Record dropped packets/frames, clock residuals,
+latency, trajectory gaps, loop correction and resource use.
+
+Check image reprojection and held-out rendering quality separately from LiDAR
+surface agreement. Model appearance does not establish metric accuracy.
+AnyReplica's pose experiments are useful precedents for this distinction.
+
+</details>
 
 ## Primary references
 
