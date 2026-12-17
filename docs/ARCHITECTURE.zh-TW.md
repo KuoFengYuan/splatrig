@@ -8,27 +8,25 @@ SplatRig 分成**錄製、組裝工作階段、重建與訓練**四個階段。�
 
 ## 從感測器到工作階段
 
+`process-capture` 先用 Mid-360S 的點雲和 IMU 資料算出軌跡，
+再將 MAX2 的 `.360` 影片與軌跡對時，沿途選幀並切成 PINHOLE 視圖。
+
 ```mermaid
+---
+config:
+  flowchart: {curve: linear, padding: 8, nodeSpacing: 20}
+---
 flowchart TD
-    A["匯入介面"] --> R
-    L["Mid-360S · 點雲與 IMU"] --> R["錄製資料"]
-    R --> G["離線 GLIM · IMU 軌跡"]
-    R --> B["帶時間戳記的 LiDAR 回波"]
-    G --> K
-    R --> K
-    C["MAX2 · 影片與遙測"] --> V["相機原始媒體"]
-    V --> K["時鐘擬合與選幀"]
-    K --> S["全景圖與 PINHOLE 視圖"]
-    B --> T["工作階段 · 同一版本的位姿"]
-    G --> T
-    S --> T
-    M["設備校正"] --> T
-    L --> P["GLIM 即時預覽"]
-    P -.-> UI["瀏覽器 · 移動與覆蓋提示"]
-    C -.-> UI
-    classDef file fill:#dcf5ea,stroke:#18745a,color:#0c483b
-    class R,V,T file
+    lidar["Mid-360S"] -->|匯入點雲| points["points.bin"]
+    lidar -->|離線 GLIM| poses["trajectory.jsonl"]
+    camera["MAX2"] -->|選幀與投影| views["images/"]
+    points --> session["session/"]
+    poses --> session
+    views --> session
+    classDef default fill:none,stroke:#8c959f
 ```
+
+`session/` 也保存設備外參、時鐘和每張影像的時間戳記。
 
 - [`cli.py`](../src/splatrig/cli.py) 分派各項指令。`start` 透過
   [`startup.py`](../src/splatrig/startup.py) 在需要時啟動驅動，預設開啟即時 GLIM。
@@ -42,7 +40,8 @@ flowchart TD
 - [`pipeline.py`](../src/splatrig/pipeline.py) 統籌 `process-capture`。
   它以獨立程序執行 GLIM，透過 `glim.py` 匯入 `traj_imu.txt`，
   並從相機或 `--video` 取得 MAX2 原檔。`gpmf.py` 和 `gyrocal.py` 對齊兩組陀螺儀訊號，
-  `keyframes.py` 依軌跡移動和曝光選幀，`max2.py` 和 `panorama.py` 負責解碼與視圖投影。
+  `keyframes.py` 依移動和轉動選幀，有曝光資料時也會估計動態模糊。
+  `max2.py` 和 `panorama.py` 負責解碼與視圖投影。
   詳見[硬體整合](HARDWARE.zh-TW.md)。
 
 只有 LiDAR 時，只要已備妥帶時間戳記的二進位點檔、軌跡、工作階段描述、設備設定和時鐘，
@@ -51,26 +50,25 @@ flowchart TD
 
 ## 重建與訓練
 
+工作階段裡有 `points.bin`，即使沒有照片也能用 `build-surface` 建面。
+有照片時，可以用 `replay` 預覽，或直接用 `export` 匯出 COLMAP 資料集。
+
 ```mermaid
+---
+config:
+  flowchart: {curve: linear, padding: 8, nodeSpacing: 20}
+---
 flowchart TD
-    S["工作階段"] -->|points.bin| B["build-surface"]
-    B -->|可選 --optimize| M["獨立網格與報告"]
-    S -->|有影像| R["重播與關聯位姿"]
-    R --> P["本機預覽"]
-    R --> D["匯出 COLMAP 資料集"]
-    D --> F["選用 COLMAP 精修"]
-    D --> I["已定位的影像與地圖"]
-    F --> I
-    I --> Z["選用相機 Z 深度"]
-    I --> H["訓練資料切分"]
-    Z --> H
-    H --> T["LichtFeld Studio"]
-    T --> E["已儲存的場景"]
-    E --> Q["選用逐張影像評分"]
-    I --> Q
-    classDef file fill:#dcf5ea,stroke:#18745a,color:#0c483b
-    class S,M,P,D,E,Q file
+    session["session/"] -->|build-surface| mesh["surface.ply"]
+    session -->|export| dataset["dataset/"]
+    session -->|replay| preview["preview.html"]
+    dataset -->|train| scene["splat.ply"]
+    scene -->|evaluate| report["evaluation/"]
+    classDef default fill:none,stroke:#8c959f
 ```
+
+`train` 預設會在儲存 `splat.ply` 後自動評分。保留場景目錄和原始資料集，
+就能用 `evaluate` 重新評分。要取代已有的報告時，加上 `--replace`。
 
 | 階段 | 實作與資料交接 |
 | --- | --- |

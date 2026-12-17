@@ -10,27 +10,26 @@ and clocks needed to replay it. A dataset adds registered images and an initial
 
 ## From sensors to a session
 
+`process-capture` computes the trajectory from Mid-360S points and IMU data.
+It aligns the MAX2 `.360` recording with that trajectory, selects frames
+along the route and projects them into PINHOLE views.
+
 ```mermaid
+---
+config:
+  flowchart: {curve: linear, padding: 8, nodeSpacing: 20}
+---
 flowchart TD
-    A["Import adapter"] --> R
-    L["Mid-360S · points and IMU"] --> R["Recording"]
-    R --> G["Offline GLIM · IMU trajectory"]
-    R --> B["Timed LiDAR returns"]
-    G --> K
-    R --> K
-    C["MAX2 · video and telemetry"] --> V["Camera media"]
-    V --> K["Clock fit and frame selection"]
-    K --> S["Panoramas and PINHOLE views"]
-    B --> T["Session · one pose revision"]
-    G --> T
-    S --> T
-    M["Rig calibration"] --> T
-    L --> P["Live GLIM preview"]
-    P -.-> UI["Browser · motion and coverage"]
-    C -.-> UI
-    classDef file fill:#dcf5ea,stroke:#18745a,color:#0c483b
-    class R,V,T file
+    lidar["Mid-360S"] -->|Import| points["points.bin"]
+    lidar -->|Offline GLIM| poses["trajectory.jsonl"]
+    camera["MAX2"] -->|Extract views| views["images/"]
+    points --> session["session/"]
+    poses --> session
+    views --> session
+    classDef default fill:none,stroke:#8c959f
 ```
+
+`session/` also stores the sensor transforms, clock model and image timestamps.
 
 - [`cli.py`](../src/splatrig/cli.py) dispatches commands. `start` uses
   [`startup.py`](../src/splatrig/startup.py) to start the driver if needed
@@ -46,8 +45,9 @@ flowchart TD
 - [`pipeline.py`](../src/splatrig/pipeline.py) coordinates `process-capture`.
   It runs GLIM in a separate process, imports `traj_imu.txt` via `glim.py`
   and uses the original MAX2 file from the camera or `--video`.
-  `gpmf.py` and `gyrocal.py` align the gyro streams. `keyframes.py` uses
-  trajectory motion and exposure to select frames. `max2.py` and `panorama.py`
+  `gpmf.py` and `gyrocal.py` align the gyro streams. `keyframes.py` selects
+  frames by displacement and rotation, using exposure times to estimate
+  motion blur when available. `max2.py` and `panorama.py`
   handle decoding and view projection. See [hardware integration](HARDWARE.md).
 
 A LiDAR-only session can enter the next stage directly with a timed binary
@@ -57,26 +57,27 @@ supplies poses and images and bypasses the devices and GLIM.
 
 ## Reconstruction and training
 
+For a session with `points.bin`, `build-surface` can produce a mesh without
+photos. If the session includes photos, you can run `replay` for a preview
+or go straight to `export` for the COLMAP dataset.
+
 ```mermaid
+---
+config:
+  flowchart: {curve: linear, padding: 8, nodeSpacing: 20}
+---
 flowchart TD
-    S["Session"] -->|points.bin| B["build-surface"]
-    B -->|optional --optimize| M["Standalone mesh and report"]
-    S -->|with images| R["Replay and associate poses"]
-    R --> P["Local preview"]
-    R --> D["Export COLMAP dataset"]
-    D --> F["Optional COLMAP refinement"]
-    D --> I["Registered photos and map"]
-    F --> I
-    I --> Z["Optional camera Z depth"]
-    I --> H["Training split"]
-    Z --> H
-    H --> T["LichtFeld Studio"]
-    T --> E["Saved scene"]
-    E --> Q["Optional photo evaluation"]
-    I --> Q
-    classDef file fill:#dcf5ea,stroke:#18745a,color:#0c483b
-    class S,M,P,D,E,Q file
+    session["session/"] -->|build-surface| mesh["surface.ply"]
+    session -->|export| dataset["dataset/"]
+    session -->|replay| preview["preview.html"]
+    dataset -->|train| scene["splat.ply"]
+    scene -->|evaluate| report["evaluation/"]
+    classDef default fill:none,stroke:#8c959f
 ```
+
+By default, `train` saves `splat.ply` and scores the scene automatically.
+Keep the scene directory and source dataset to run `evaluate` again.
+Use `--replace` if you want to overwrite an existing report.
 
 | Stage | Implementation and boundary |
 | --- | --- |
