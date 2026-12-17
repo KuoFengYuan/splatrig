@@ -2,8 +2,9 @@
 
 [English](DEPTH.md) | **繁體中文**
 
-這些選項預設關閉。請保留原始資料集以便比較。建網格會使用匯出的 LiDAR 地圖和最後可用的
-相機位姿，並保留掃描時的校正狀態，包含暫定的時間同步。
+深度監督與留出位置預設關閉。請保留原始資料集以便比較。網格深度使用最新的已定位相機位姿，
+搭配相符的工作階段或匯出的 LiDAR 地圖，並保留校正狀態。獨立網格是另一項輸出。
+兩條路徑的差異見[系統架構](ARCHITECTURE.zh-TW.md#網格的兩種用途)。
 
 ## 比較兩次訓練
 
@@ -33,7 +34,8 @@ tools/splatrig-ros train runs/scan/dataset --holdout-every 5 --depth-mode mesh -
 - 留出間隔設為 0 會用全部照片訓練。其他可用值為 2 到 1000，且不能超過位置數。
   每個視角都需要正整數的拍攝編號。
 - `--score-every` 控制訓練後對待評照片的取樣間隔。設為 0 會略過評分並保留分組。
-  `splatrig evaluate runs/mesh` 重用 `train.json` 內的分組，並核對相機、影像清單和位姿資料。
+  場景尚無報告時可執行 `splatrig evaluate runs/mesh`，會重用 `train.json` 內的分組，
+  並核對相機、影像清單和位姿資料。若要在評分成功後取代已有報告，加上 `--replace`。
 - 比較兩份 `evaluation/photos.csv` 中相同的照片，檢查有無漏評。PSNR、SSIM 越高和 LPIPS
   越低代表越接近原圖。也要看細邊、反光與物體缺漏。加深度仍可能讓畫質降低。
 - 加上 `--keep-project` 會一併保留訓練時篩選過的 `input/` 目錄。請保留原始資料集，

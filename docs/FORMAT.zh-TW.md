@@ -2,8 +2,10 @@
 
 [English](FORMAT.md) | **繁體中文**
 
-第 1 版格式是裝置擷取與離線處理的交界。處理流程接受已校正的 PINHOLE 視角 PNG；
-equirectangular 全景影像需先轉成這種視角。尚不解碼原始 .360 影片。
+第 1 版格式銜接[裝置擷取與離線處理](ARCHITECTURE.zh-TW.md)。
+`process-capture` 可解碼 MAX2 `.360` 錄影並產生 PINHOLE 視圖。分步處理時，
+`max2-frames` 可擷取全景圖，`panorama-views` 則轉換已組裝好的全景工作階段。
+重播與匯出讀取已校正的 PINHOLE PNG 影像。
 
 ## 掃描檔案
 
@@ -18,8 +20,9 @@ capture/
 └── images/
 ```
 
-demo 指令會建立完整範例。原始資料保持不變；重播與匯出使用不同的輸出資料夾，
-並拒絕覆寫已有的結果。
+上圖是含影像的工作階段，`demo` 可建立完整範例。
+[獨立 LiDAR 建面](USAGE.zh-TW.md#建立-lidar-網格)使用 `points.bin`、三個 JSON 檔與軌跡，
+不需要 `frames.jsonl`、相機項目或影像。保留原始掃描，重播與匯出各自使用新的輸出目錄。
 
 `capture-meta.json`：
 
@@ -233,33 +236,46 @@ GLIM 的輸入 bag 這時由同樣的幀寫出，這一步仍然需要 ROS 2。
 
 已用一筆手機錄下的 Mid-360S 走動掃描檢查過（24 秒，沒有遺失 datagram）：245 幀、
 390 萬個回波，IMU 為 200.0 Hz。用手機自己的里程計位姿擺放這些點，地圖在記錄的時間戳
-上最銳利，往前或往後偏 50 ms 都會多佔三分之一的體素。還沒有用這種錄製跑過 GLIM。
+上最銳利，往前或往後偏 50 ms 都會多佔三分之一的體素。這項時間比較只使用手機軌跡。
 
 ## 輸出與限制
 
-重播輸出 PLY、image-poses.jsonl、report.json 與內嵌資料的瀏覽器預覽。
-重播位姿紀錄的 source_image_path 相對原始掃描，不另外複製照片。
-匯出則增加複製後的照片及 COLMAP 二進位／文字模型；image_path 相對匯出
-資料夾，source_image_path 保存來源路徑。此紀錄為 c2w，COLMAP images
-則儲存 w2c，不會隱含翻轉世界向上方向。
+`replay` 寫出 `points.ply`、`image-poses.jsonl`、`report.json` 與 `preview.html`。
+`source_image_path` 相對於工作階段目錄。`export` 會複製影像，並在 `sparse/0/` 寫出
+COLMAP 文字和二進位模型。位姿紀錄保留來源路徑，再加上相對於資料集的 `image_path`。
+此紀錄儲存相機轉世界座標的位姿，COLMAP 儲存世界轉相機座標的位姿。世界向上軸保持不變。
 
-COLMAP 點的觀測軌跡及影像 POINTS2D 都是空陣列，是有效初始化資料，
-不是可直接執行 bundle adjustment 的特徵對應。報告保存這項區別，
-也保存暫定／合成資料狀態。請見 [COLMAP 格式](https://colmap.github.io/format.html)。
+LiDAR 初始模型的點觀測軌跡與影像 POINTS2D 陣列皆為空。執行 bundle adjustment
+還需要特徵對應。報告記錄初始模型類型、暫定和合成資料標記。
+詳見 [COLMAP 格式](https://colmap.github.io/format.html)。
 
-體素重播有可設定的佔用體素預算，超過時明確失敗，不是無上限的城市級串流
-建圖器。軌跡與影像紀錄載入記憶體，預覽最多內嵌 20,000 個抽樣點。
+重播把軌跡和影像紀錄載入記憶體，超過佔用體素預算會停止。預覽最多內嵌 20,000 個抽樣點。
+`process-capture` 遇到體素預算例外時會以 0.05 m 再試一次。
+若發現地圖間距改變，請檢查 `process.json` 的 `steps.voxel_fallback`。
 
-`process-capture` 會以全景照片為 `points.ply` 與 `points3D` 上色，並寫出遮掉設備與人的 `masks/<影像檔名>`（8 位元灰階、與影像同尺寸，0 為忽略、
-255 為可用）；估計方式見[硬體整合](HARDWARE.zh-TW.md#資料集品質步驟)。
-加上 `--depth`（或事後執行 `splatrig add-depth <dataset> --output <新資料夾>`）時，
-`depths/<影像檔名>` 會存放供深度監督訓練使用的 LiDAR 深度：16 位元灰階 PNG、與影像同尺寸、
-相機 Z 深度以公釐為單位，0 代表沒有資料。做法是把體素地圖以體素大小的圓盤畫進 z-buffer，
-近的優先。有 COLMAP 時，`process-capture`（或 `splatrig refine-poses <dataset> --output <新資料夾>`）
-會以照片求得的位姿取代 LiDAR 相機位姿，並放回同一個世界座標。此時 `sparse/0` 的初始點為
-COLMAP 點加上 LiDAR 地圖；`image-poses.jsonl` 記錄 `pose_source: colmap_rig_sfm_aligned_to_lidar`，
-COLMAP 無法註冊的視角則同時從兩者中移除。世界座標、單位與座標軸不變。
+`process-capture` 預設從全景圖取色並建立設備與操作者遮罩。`--no-colors` 保留灰色
+LiDAR 點，`--no-masks` 跳過產生遮罩。`masks/<影像檔名>` 為與影像同尺寸的 8 位元灰階圖，
+0 表示忽略，255 表示可用。詳見[資料集品質步驟](HARDWARE.zh-TW.md#資料集品質步驟)。
 
-`--mesh-depth` 使用相同的相機 Z 格式，另寫出 `surface.ply`、每個視角的
-`depth-confidence/` 二值遮罩和 `depth-report.json`。先完成位姿微調再產生深度圖。
-有效性檢查、獨立檢查點 CSV 與訓練分組見[深度指南](DEPTH.zh-TW.md)。
+COLMAP 成功微調後，`sparse/0/` 包含已定位的視圖與合併後的 COLMAP 和 LiDAR 點。
+`image-poses.jsonl` 也會排除未定位的視圖，並記錄 `pose_source: colmap_rig_sfm_aligned_to_lidar`。
+結果仍在 LiDAR 世界座標中。處理時加上 `--no-refine` 可保留 LiDAR 位姿，
+之後可用 `refine-poses` 另建副本進行微調。
+
+`--depth` 把體素地圖以圓盤投影到 z-buffer，`--mesh-depth` 則從相機向重建表面投射光線。
+兩者皆在 `depths/<影像檔名>` 寫出與影像同尺寸的 16 位元 PNG，存放以公釐為單位的相機
+Z 深度，0 表示無效。網格深度還會寫出 `surface.ply` 和 `depth-confidence/` 二值遮罩。
+有效性檢查與公尺換算見[深度指南](DEPTH.zh-TW.md)。
+
+## 輸出報告
+
+| 工作 | 檔案 | 檢查重點 |
+| --- | --- | --- |
+| `process-capture` | `process.json` | 暫定狀態與原因、`pose_source`、`steps` 和 `seconds_by_stage` |
+| `build-surface` | `surface-report.json` | 位姿版本、可見性、三角形、補面和選用的 `optimization` 統計 |
+| 網格深度 | `depth-report.json` | 幾何、門檻和逐張影像的有效比例 |
+| `check-alignment` | `alignment.json` 和 `residuals.csv` | 各相機與檢查點的像素誤差 |
+| `train` | `train.json` | 訓練設定、資料集、拍攝位置分組和深度換算 |
+| 評分 | `evaluation/evaluation.json` 和 `evaluation/photos.csv` | 分數與照片涵蓋範圍，另有 `evaluation/index.html` |
+
+各目錄的相對位置請見[使用說明](USAGE.zh-TW.md#找到輸出檔案)。

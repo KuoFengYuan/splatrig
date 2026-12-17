@@ -2,21 +2,129 @@
 
 **English** | [繁體中文](HARDWARE.zh-TW.md)
 
-Target: one GoPro MAX2 and one Livox MID-360, handheld, indoors and outdoors.
-Physical-device capture has not been validated in this repository yet.
+This guide covers handheld GoPro MAX2 and Livox Mid-360S acquisition,
+calibration and processing. See the [user guide](USAGE.md) for the operator
+workflow and the [architecture](ARCHITECTURE.md) for data and process boundaries.
+Short device trials and offline replays exist. Long-run reliability and
+independent accuracy measurements remain open.
 
 ## Responsibilities
 
 | Part | Responsibility | Current status |
 | --- | --- | --- |
-| MID-360 + built-in IMU | Timed points and inertial measurements | External driver |
-| Livox Driver 2 | Sensor transport; preserve per-point time | Mid-360S running with PTP; bag importer implemented |
-| GLIM | Live cloud, rig trajectory and global optimization | External dependency |
-| ROS odometry recorder | Save configured Odometry topic | Implemented; message conversion tested, live ROS untested |
-| Panorama view converter | Equirectangular → fixed PINHOLE views via ffmpeg | Implemented; synthetic panoramas only, no MAX2 media yet |
-| MAX2 adapter | Preview/control, original media and time metadata | Preview and recording control tested over USB; adapter planned |
-| SplatRig core | Calibration model, pose association, replay, COLMAP | Implemented with synthetic checks |
-| Desktop trainer | Train a Gaussian model | External; no capture-quality benchmark yet |
+| Mid-360S, IMU and Livox Driver 2 | Per-point timing, inertial data and PTP | ROS 2 recording and bag import tested. Adapters can also read raw datagrams. |
+| GLIM | Live map and offline trajectory | Runs externally. Processing imports the offline result. |
+| ROS odometry recorder | Save a configured Odometry topic | Message conversion tested. Live subscription pending. |
+| MAX2, GPMF and ffmpeg | Preview, recording, download, decoding and PINHOLE views | Tested with recorded media. Check exposure timing and near-object seams. |
+| SplatRig core | Pose association, replay and COLMAP export | The offline demo runs without ROS. |
+| CPU mesh worker | Standalone surfaces and depth images | Optional `mesh` extra. Physical accuracy pending. |
+| LichtFeld Studio | Training, scoring and viewing scenes | External program launched from the console or CLI. |
+
+## Rig installation
+
+This setup uses Ubuntu 24.04, ROS 2 Jazzy and wired devices. Start from the
+SplatRig project root. Deactivate Conda if active. Check for existing drivers
+and network connections before creating new ones.
+
+### Driver and GLIM
+
+Follow the [ROS 2 Jazzy installation guide](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
+to configure the package sources. Install the tools, Livox SDK2 and
+[Livox Driver 2](https://github.com/Livox-SDK/livox_ros_driver2).
+
+```sh
+sudo apt install -y ros-jazzy-desktop ros-dev-tools linuxptp ffmpeg python3-venv
+```
+
+```sh
+git clone https://github.com/Livox-SDK/Livox-SDK2.git ~/Livox-SDK2
+cmake -S ~/Livox-SDK2 -B ~/Livox-SDK2/build -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+cmake --build ~/Livox-SDK2/build -j "$(nproc)"
+sudo cmake --install ~/Livox-SDK2/build
+sudo ldconfig
+mkdir -p ~/ws_livox/src
+git clone https://github.com/Livox-SDK/livox_ros_driver2.git ~/ws_livox/src/livox_ros_driver2
+```
+
+Edit `~/ws_livox/src/livox_ros_driver2/config/MID360s_config.json`. The network
+example uses `192.168.1.50` for `host_ip`. Set `ip` to the sensor's actual
+address. A typical factory address is `192.168.1.1XX`, with XX from the final
+two serial digits. Build the driver after editing.
+
+```sh
+source /opt/ros/jazzy/setup.bash
+(cd ~/ws_livox/src/livox_ros_driver2 && ./build.sh jazzy)
+```
+
+Install the ROS 2 packages for [GLIM](https://github.com/koide3/glim).
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL --compressed https://koide3.github.io/ppa/ubuntu2404/KEY.gpg | gpg --dearmor | sudo tee /etc/apt/keyrings/koide3_ppa.gpg >/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/koide3_ppa.gpg] https://koide3.github.io/ppa/ubuntu2404 ./" | sudo tee /etc/apt/sources.list.d/koide3_ppa.list
+sudo apt update && sudo apt install -y libiridescence-dev libboost-all-dev libglfw3-dev libmetis-dev libgtsam-points-dev ros-jazzy-glim-ros
+```
+
+### Network and startup
+
+Connect the LiDAR Ethernet adapter and the MAX2 USB cable. Enter the
+corresponding interface names at the prompts. This example creates two
+NetworkManager connections, installs the PTP service and adds an application
+menu entry. Stop a manually started `ptp4l` first.
+
+```sh
+ip -br link
+read -rp "LiDAR interface: " LIDAR_NIC
+read -rp "GoPro interface: " GOPRO_NIC
+sudo nmcli con add type ethernet ifname "$LIDAR_NIC" con-name livox ipv4.method manual \
+  ipv4.addresses 192.168.1.50/24 ipv4.never-default yes ipv6.method disabled
+sudo nmcli con add type ethernet ifname "$GOPRO_NIC" con-name gopro ipv4.method auto \
+  ipv4.never-default yes ipv6.method disabled
+sudo tools/install-ptp-service "$LIDAR_NIC"
+tools/splatrig-app --install
+tools/splatrig-ros doctor
+```
+
+Review `doctor` with the [startup checklist](#one-command-start), then
+[record a scan](USAGE.md#record-and-process-a-scan).
+
+### Optional tools
+
+```sh
+mkdir -p ~/.config/splatrig
+```
+
+In `~/.config/splatrig/env` keep only the tools you installed and replace the example paths. With a custom `XDG_CONFIG_HOME`, use `splatrig/env` under that directory.
+
+```sh
+export SPLATRIG_COLMAP=/path/to/colmap
+export SPLATRIG_LICHTFELD=/path/to/LichtFeld-Studio
+export SPLATRIG_TORCH_PYTHON=/path/to/python
+```
+
+- [COLMAP](https://colmap.github.io/) 4 with CUDA enables photo pose refinement.
+  When COLMAP is unavailable, processing keeps the LiDAR poses.
+- A CUDA build of [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio)
+  enables training and scoring. Dataset export works without it.
+- For person masks, select a Python with PyTorch and torchvision. For finer
+  outlines, optionally install SAM 2.1 into the same environment.
+
+```sh
+SAM2_BUILD_CUDA=0 /path/to/python -m pip install --no-deps \
+  "git+https://github.com/facebookresearch/sam2.git"
+/path/to/python -m pip install hydra-core iopath
+```
+
+Standalone reconstruction and mesh depth use the CPU. Skip the first line if
+the project already has a `.venv`.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[mesh]'
+```
+
+The launcher looks for `.venv/bin/python`. Set `SPLATRIG_MESH_PYTHON` to
+select another interpreter with the [mesh extra](DEPTH.md).
 
 ## Rig and compute
 
@@ -60,15 +168,17 @@ SLAM configuration; the names above are examples. The recorder requires an exact
 frame match, uses message acquisition stamps, flushes each accepted pose, and
 stops on repeated/backwards time. It does not perform a hidden TF conversion.
 
-This log is live odometry, not final loop-corrected history. A complete adapter
-still needs original timed point logging and extraction of the final corrected
-trajectory. Relabeling the log as final is insufficient.
+`record-poses` saves live odometry for diagnostics. For reconstruction,
+`process-capture` imports the timed points and obtains the pose history from
+an offline GLIM run. If a later correction changes the trajectory, [rebuild
+both the map and photo poses](ARCHITECTURE.md#time-poses-and-corrections).
 
 ## Local MID-360S bring-up record
 
 One Mid-360S was brought up on Ubuntu 24.04 with ROS 2 Jazzy, Livox SDK2 and
 livox_ros_driver2 1.2.8 (device firmware 35.01.01.08). This established data flow
-and PTP time synchronization only; no capture or calibration has been accepted yet.
+and PTP time synchronization. Later capture and calibration trials appear in the
+[test record](LOCAL_TESTS.md).
 
 - **Identify the model.** The discovery reply reported dev_type 35 (Mid-360S), not
   9 (MID-360). Use the driver's `MID360s_config.json` and `msg_MID360s_launch.py`;
@@ -109,7 +219,7 @@ and PTP time synchronization only; no capture or calibration has been accepted y
   tools/splatrig-ros import-livox <bag> --output <recording>
   ```
 
-## MAX2 gate before capture integration
+## MAX2 checks on a new rig
 
 Characterize these together on the intended firmware and host:
 
@@ -147,8 +257,9 @@ succeeded after it became idle.
   when recording started and 1.2 s when it stopped.
 - Preview PTS stayed continuous across those gaps, so preview timestamps are not
   wall-clock time and must not be used for association.
-- Recordings were saved as `.360` files. Their decoding, timing and stitching
-  remain untested.
+- Recordings were saved as `.360` files. The [processing trials](#process-a-recording)
+  also exercised decoding. Check stitching at close range and verify exposure
+  timing separately.
 
 ## Indoor/outdoor acceptance captures
 
@@ -220,10 +331,10 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
   approximate, not synchronized.
 - POST requests require an `X-SplatRig: 1` header. The server never binds to other
   interfaces; phone access needs a separate, deliberate setup.
-- **Guidance during a scan** (`scanguide.py`). The console replays the dataset's
-  photo rule on GLIM's odometry: a photo is due every 0.15 m or 10°, taken when
-  turning no faster than 30°/s. A photo due for more than 0.5 s counts as a
-  stretch too fast for photos.
+- **Guidance during a scan** (`scanguide.py`). The console uses GLIM odometry to
+  predict a photo after 0.15 m or 10° and counts it when the turn rate is at
+  most 30°/s. A wait of more than 0.5 s counts as a stretch too fast for photos.
+  [Offline selection](#dataset-quality-steps) also considers recorded exposure.
   - A short fast turn, such as a corner, costs only that turn's photos. It shows an
     orange "Turning fast" message. The red message and the red frame come only when
     a photo has stayed due for 2.5 s.
@@ -642,29 +753,41 @@ On the 59 s stationary bag, GLIM processed the data in 4.4 s and the IMU pose
 stayed within 7.9 mm and 0.31° of its first pose. Stationary drift does not
 establish accuracy while moving.
 
-## Version-1 processing
+## Process a recording
 
-`tools/splatrig-ros process-capture <capture> --output <run> --camera-offset X Y Z
---camera-ypr YAW PITCH ROLL` turns a folder recorded by `live` into a COLMAP dataset:
-LiDAR import, GLIM bag and configuration, an offline GLIM run on ROS domain 73,
-trajectory import, download of the new MAX2 `.360` file, frame choice, panorama
-extraction, session assembly, views, masks, point colours, export and pose refinement
-(below). Work happens in a hidden
-directory that is renamed only after success (`.<run>-failed` is kept for inspection
-otherwise). Each step's name is printed to stderr as it starts. A MAX2 download is
-refused while the camera records, and a transfer shorter than the camera's
-`Content-Length` is deleted and reported. The camera ends a transfer early when it
-starts recording or sleeps, and the truncated `.360` used to fail later as
-"Invalid data" in ffprobe.
+For a saved capture and matching [calibration](#guided-calibration-in-the-console),
+choose a fresh output path.
 
-The result is provisional by construction: the MAX2 mount is hand-entered (camera
-center in LiDAR meters; yaw toward LiDAR +Y, pitch up, roll about the camera's
-forward axis, from a front looking along LiDAR +X with image-up along +Z), so the
-rig stays `uncalibrated`; the camera clock is the record-command acknowledgement
-plus media time, so it stays `provisional`. Points and panoramas outside the GLIM
-trajectory are excluded and counted in `assembly.json`.
+```sh
+tools/splatrig-ros process-capture "$HOME/captures/scan" \
+  --calibration runs/calibration/calibration.json --output runs/scan
+```
 
-`splatrig max2-frames <file.360>` rebuilds the equi-angular cubemap from the two
+1. Import timed points and IMU samples, write a GLIM bag and configuration,
+   run GLIM offline on ROS domain 73 by default and import `traj_imu.txt`.
+2. Download the single new MAX2 `.360` file or supply a local file with `--video`.
+   Downloads are refused during recording. A transfer shorter than the camera's
+   `Content-Length` is removed and reported. Keep the camera awake.
+3. Use the gyro offset when the angular-speed correlation reaches 0.9 by default.
+   Otherwise use the recorder's estimated start time if permitted. An adapter
+   requiring a matching clock fit rejects an ambiguous video.
+4. Select frames, decode panoramas and assemble the timed session. Inspect
+   `session-panorama/assembly.json` for points and panoramas excluded outside
+   the trajectory. The default `lens` views come from the original cube faces.
+5. Estimate rig occlusions, colour points, export the dataset and write applicable
+   masks. Optional COLMAP refinement precedes any requested [depth maps](DEPTH.md).
+   Inspect `process.json` for stages, timing, clock fit and pose source.
+
+Use `--camera-offset X Y Z` for a measured camera centre in LiDAR metres when
+the accelerometer fit does not supply one. For a manual mount, pair that offset
+with `--camera-ypr YAW PITCH ROLL` in degrees and omit `--calibration`. The
+reference view faces LiDAR +X with image-up along +Z. Yaw turns towards +Y,
+pitch turns up and roll is about the forward axis. In either case the rig
+remains `uncalibrated` and the camera clock `provisional` pending independent
+verification. The job prints each stage to stderr, publishes the directory on
+success and preserves `.<run>-failed` for diagnosis on failure.
+
+`splatrig max2-frames scan.360 --output runs/panoramas` rebuilds the equi-angular cubemap from the two
 5888×1920 MAX2 tracks (LEFT/FRONT/RIGHT and DOWN/BACK/TOP; the 64 px lens overlap
 at each split face midline is cut) and converts every Nth original frame to an
 equirectangular image. Timestamps come from packet PTS as integer media-time ns.
