@@ -2,9 +2,11 @@
 
 **English** | [繁體中文](DEPTH.zh-TW.md)
 
-These options are off by default. Keep the original dataset for comparisons.
-Mesh generation uses the exported LiDAR map and the final available camera poses.
-It preserves the scan's calibration status, including provisional timing.
+Depth supervision and holdouts are off by default. Keep the source dataset
+for comparisons. Mesh depth uses the latest registered camera poses with a
+matching timed session or the exported LiDAR map. Calibration status stays
+visible. The [standalone mesh](#refine-a-standalone-mesh) is a separate output.
+See [architecture](ARCHITECTURE.md#two-uses-of-a-surface) for the two paths.
 
 ## Compare two training runs
 
@@ -38,8 +40,10 @@ Nearby or revisited positions can show much of the same scene.
 - A holdout interval of 0 trains on all photos. Otherwise use 2 to 1000, up to the
   number of positions. The scan must have a positive capture ID for each view.
 - `--score-every` samples eligible photos after training. Setting it to 0 skips
-  scoring and keeps the split. `splatrig evaluate runs/mesh` reuses the split
-  recorded in `train.json` and checks the camera, image list and pose metadata.
+  scoring and keeps the split. To score a scene without a report, run
+  `splatrig evaluate runs/mesh`. It reuses the split recorded in `train.json`
+  and checks the camera, image list and pose metadata. Add `--replace` to
+  replace a previous report on success.
 - Compare the same photos in `evaluation/photos.csv` and check for skipped images.
   Higher PSNR and SSIM and lower LPIPS indicate closer agreement. Inspect fine
   edges, reflections and missing objects as well. Depth can reduce image quality.

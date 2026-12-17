@@ -1,88 +1,58 @@
 # Development roadmap
 
-**English** | [繁體中文](ROADMAP.zh-TW.md)
+**English** | [繁體中文](ROADMAP.zh-TW.md) · [Home](../README.md) · [Architecture](ARCHITECTURE.md)
 
-Product goal: walk indoors or outdoors with one MAX2 and one MID-360, inspect
-live geometry and camera trajectory, then export images and final poses for 3DGS.
-This repository is currently developed and tested locally.
+SplatRig supports a handheld Mid-360S and MAX2 workflow from recording to a
+mesh or a trained 3DGS scene. Use the [user guide](USAGE.md) for current
+commands and the [test record](LOCAL_TESTS.md) for the scope of each trial.
 
-## Foundation — implemented
+## Available today
 
-CPU-only synthetic room, timestamped point replay, rigid-pose interpolation,
-affine clock fitting, independent sensor extrinsics, consistent pose revisions,
-COLMAP binary/text initialization export, local preview and automated checks.
-The optional ROS recorder's message conversion is tested; its live runtime is not.
-Equirectangular panoramas convert to fixed PINHOLE views with a measured ffmpeg
-convention check; this is tested on synthetic panoramas, not MAX2 media.
+| Area | Implemented | Current limit |
+| --- | --- | --- |
+| Acquisition | Local console, device checks, recording, MAX2 preview, live GLIM route, map and coverage hints | Live motion and coverage are predictions. The preview has its own timing. |
+| Import | Livox bags, timed binary returns, datagram conversion and a capture source interface | Available media, clock evidence and calibration depend on the recorder. |
+| Processing | Offline GLIM, guided gyro calibration, MAX2 decoding, motion and exposure based selection, PINHOLE views and masks | The processed dataset retains provisional timing and mount status. |
+| Geometry | Pose-aware replay, COLMAP export and optional refinement, LiDAR-only mesh, visibility filtering and fixed-pose mesh fitting | Fitting can leave openings. IMU interpolation is a separate Python API. |
+| Training | External LichtFeld Studio, optional projected or mesh depth, position holdouts, scoring and a local report | Depth is off by default. A shared map can include data from held-out positions. |
 
-## M1 — real sensor acquisition
+## Next validation work
 
-- Record original MID-360 points/IMU with timestamp types and per-point offsets.
-  A Mid-360S bag importer with inferred PTP status exists; one stationary bag passed.
-  Recordings of the LiDAR's own datagrams are imported with the clock and the loss
-  read from their headers; one phone-recorded walking scan converts, GLIM not yet
-  run on it.
-- Run GLIM alongside capture; preserve local odometry and final corrected history.
-- Control MAX2 recording and collect preview frames, original chapters and metadata.
-- Identify preview projection and original-media decoding on the intended OS.
-- Record packet/frame loss, clock resets and interrupted writes explicitly.
+### Capture reliability
 
-Acceptance: a stationary run, a controlled rotation run and a 30-minute walking
-run can be replayed from preserved originals. Report measured rates/latency and
-all loss; make no throughput claim before this test.
+- Replay stationary, controlled rotation and 30-minute walking sequences from
+  preserved originals. Report packet and frame loss, timestamp resets, PTP
+  evidence, latency, drift, storage and recovery after interruption.
+- Compare live odometry with offline poses and check loop corrections across
+  revisits. Exercise USB import on target devices and check camera media
+  matching across chapter boundaries.
+- Verify network setup, cold start, bounded map storage, temperature and
+  portable power on a fresh installation. See [hardware checks](HARDWARE.md).
 
-## M2 — calibration and image association
+### Independent geometry and image checks
 
-- Estimate rig/LiDAR/camera transforms and retain calibration provenance.
-- Extract matched timing events or gyro sequences from the actual media.
-- Validate clock rate/offset across the full capture, including chapter boundaries.
-- Convert 360 imagery to fixed PINHOLE views, retaining exposure groups and masks.
-  Equirectangular conversion and .360 decoding exist. Operator masks are estimated
-  from LiDAR returns that move with the rig; they are not yet checked on a walking capture.
-- Test output orientation, near-object stitching and rolling shutter.
+- Measure the rig extrinsics and exposure timing independently. Check
+  preview projection, near-field seams, rolling shutter and mask coverage
+  at a stated resolution during stationary, translating and rotating runs.
+- Use [landmarks](DEPTH.md#measure-projection-error) outside the calibration
+  set. Report residuals by camera. Compare meshes before and after fitting
+  against measured planes, edges and openings. Check both missing surfaces
+  and geometry added in empty space.
+- Compare selected frames with measured image sharpness and actual coverage.
+  Check whether additional IMU samples improve alignment with the same
+  trajectory anchors. Rebuild map and photo poses together for each revision.
 
-Acceptance: known geometry projects consistently during stationary, translating
-and rotating sequences at a declared image resolution. Retain independent checks;
-clock-fit residuals alone do not establish exposure synchronization.
+### Reproducible 3DGS comparisons
 
-## M3 — indoor/outdoor training dataset
+Run a room, corridor, exterior and mixed indoor/outdoor route. Keep the capture
+split, training budget, poses and scoring views fixed when comparing [depth
+options](DEPTH.md). Report skipped images, PSNR, SSIM, LPIPS and visible
+artifacts. A successful export or an improvement on a single scan cannot
+establish a general image quality gain.
 
-- Recompute points and image poses from the final trajectory revision.
-- Add frame selection using measured image sharpness and coverage.
-  Frames are chosen by trajectory spacing and predicted rotation blur; measured
-  image sharpness and coverage remain.
-- Export camera Z by point projection or optional Poisson surface ray casting
-  with validity masks. See [depth and held-out views](DEPTH.md).
-- The console and `splatrig train` record the trainer version, command and
-  optional capture split. Scores cover the training photos by default or only
-  reserved positions when a split is requested.
-- `check-alignment` measures independent landmark reprojection error. Real
-  indoor and outdoor measurements and comparisons remain pending.
+### Distribution and interoperability
 
-Acceptance: one room, corridor, exterior and mixed indoor/outdoor dataset produce
-reproducible exports and actual trained models. Publish measured results only
-after agreeing on what capture data can be released.
-
-## M4 — capture experience and broader release
-
-- Live point cloud, camera route, preview-frame poses and coverage feedback.
-  A localhost console shows the live cloud, MAX2 preview and status and records
-  both devices; with `--slam` it adds a live GLIM route, pose, camera axis and voxel
-  map preview. Calibration and dataset processing start from the same page.
-  Coverage feedback, motion warnings and revisit prompts follow the dataset's photo
-  rule; they are predictions, not measured image quality. A scan library lists,
-  renames, deletes (Recently Deleted) and previews datasets. Capture sources add
-  other recorders' scans, such as phone bundles, with their own calibration and a
-  device import; checked with a temporary adapter, not yet over USB.
-- Bounded map storage, status/recovery and reproducible installation.
-- AnyReplica external-scan adapter for review/training, with explicit axes/units.
-- Demonstration footage from physical hardware, calibration records and a sample.
-
-Release readiness requires the hardware demo and a fresh-machine quick start.
-Synthetic previews remain useful tests and stay labeled.
-
-## Next task
-
-Implement and test the MID-360 raw recording adapter against a device or a real
-recorded fixture. Keep SLAM in an external process and adapt its output at the
-[documented data boundary](FORMAT.md).
+Verify the quick start on a clean machine, document a repeatable hardware demo
+and obtain permission before releasing any sample capture or calibration
+record. A possible AnyReplica exchange adapter would need explicit units and
+axis conventions at the [data boundary](FORMAT.md).

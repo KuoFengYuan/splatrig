@@ -2,10 +2,10 @@
 
 **English** | [繁體中文](AGENTS.zh-TW.md)
 
-SplatRig prepares pose-aware Gaussian splatting datasets from a camera/LiDAR rig.
-The current foundation implements synthetic replay, clock fitting, pose association,
-COLMAP seed export and an optional ROS 2 odometry recorder. Live MAX2 acquisition,
-full GLIM integration and physical-device validation remain separate milestones.
+SplatRig records and processes LiDAR and camera data for meshes and pose-aware
+Gaussian splatting datasets. The offline core supports synthetic replay and
+COLMAP export. Device capture, GLIM, CPU mesh reconstruction, training and
+evaluation use optional integrations. Physical validation remains ongoing.
 
 ## Scope and delivery
 
@@ -30,7 +30,7 @@ external gate accurately and preserve the branch when it prevents delivery.
 
 - Session schema, timing, coordinate changes: [data format](docs/FORMAT.md).
 - Devices, ROS, SLAM and calibration: [hardware integration](docs/HARDWARE.md).
-- Architecture and next milestones: [roadmap](docs/ROADMAP.md).
+- [User guide](docs/USAGE.md), [architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md).
 - Project-specific skill: [.agents/skills/splatrig-development/SKILL.md](.agents/skills/splatrig-development/SKILL.md).
 
 Do not inventory sibling repositories or captured datasets for an ordinary code

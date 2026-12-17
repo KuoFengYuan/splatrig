@@ -2,9 +2,10 @@
 
 **English** | [繁體中文](FORMAT.zh-TW.md)
 
-Schema version 1 is the boundary between device adapters and offline processing.
-Processing accepts rectified PINHOLE views saved as PNG; equirectangular panoramas
-are first converted to such views. Raw .360 media is not decoded.
+Schema version 1 connects [capture adapters and offline processing](ARCHITECTURE.md).
+`process-capture` decodes MAX2 `.360` recordings and creates PINHOLE views.
+For separate steps, `max2-frames` extracts panoramas and `panorama-views` converts
+an assembled panorama session. Replay and export read rectified PINHOLE PNGs.
 
 ## Session files
 
@@ -19,8 +20,11 @@ capture/
 └── images/
 ```
 
-The demo command creates a complete example. Raw captures stay unchanged;
-replay and export create separate output directories and reject existing outputs.
+The tree above describes an image session. `demo` creates a complete example.
+[Standalone LiDAR reconstruction](USAGE.md#build-a-lidar-mesh) uses `points.bin`,
+the three JSON files and the trajectory. It needs no `frames.jsonl`, camera
+entries or images. Keep captures unchanged. Replay and export require new
+output directories.
 
 `capture-meta.json`:
 
@@ -266,43 +270,54 @@ frames, which still needs ROS 2.
 Checked on one phone-recorded walking scan of a Mid-360S (24 s, no datagram lost):
 245 frames, 3.9 million returns, IMU at 200.0 Hz. Placed with the phone's own
 odometry poses, the points form the sharpest map at the recorded timestamps, and a
-50 ms shift either way spreads it over a third more voxels. GLIM has not been run
-on such a recording.
+50 ms shift either way spreads it over a third more voxels. That timing comparison used the phone trajectory alone.
 
 ## Outputs and limits
 
-Replay writes a PLY, image-poses.jsonl, report.json and an embedded browser preview.
-The replay pose log uses source_image_path relative to the original capture;
-it does not copy images. Export adds copied images and COLMAP binary/text models.
-Its pose log has image_path relative to the exported dataset and source_image_path
-for provenance. Camera poses in this log are c2w; COLMAP images store w2c.
-There is no implicit world-up flip.
+`replay` writes `points.ply`, `image-poses.jsonl`, `report.json` and
+`preview.html`. Its `source_image_path` is relative to the session. `export`
+copies images and writes COLMAP text and binary models under `sparse/0/`.
+The pose log adds `image_path` relative to the dataset and keeps the source
+path. This log stores camera-to-world poses. COLMAP stores world-to-camera
+poses. The world-up axis stays unchanged.
 
-COLMAP points have empty observation tracks, and image POINTS2D arrays are empty.
-These are valid initialization inputs, not feature correspondences for bundle
-adjustment. The report records this distinction and the provisional/synthetic state.
+The initial LiDAR seed has empty observation tracks and empty image POINTS2D
+arrays. Bundle adjustment needs feature correspondences. The report records
+the seed type and the provisional and synthetic flags.
 See the [COLMAP format](https://colmap.github.io/format.html).
 
-Voxel replay has a configurable occupied-voxel budget; it fails explicitly when
-full. It is not a streaming, unlimited city-scale mapper. Trajectory and frame
-records are loaded into memory. The preview embeds at most 20,000 sampled points.
+Replay loads trajectory and image records into memory and stops if it exceeds
+the occupied-voxel budget. The preview embeds up to 20,000 sampled points.
+During `process-capture`, a budget exception triggers a retry at 0.05 m.
+Check `steps.voxel_fallback` in `process.json` if the map spacing changed.
 
-`process-capture` colours `points.ply` and `points3D` from the panoramas and adds
-`masks/<image name>` for the rig and people (8-bit grayscale, 0 = ignore,
-255 = use, image size); see
-[hardware integration](HARDWARE.md#dataset-quality-steps) for how they are estimated.
-With `--depth` (or afterwards, `splatrig add-depth <dataset> --output <new folder>`),
-`depths/<image name>` holds LiDAR depth for depth-supervised training: 16-bit
-grayscale PNG at the image size, camera Z depth in millimetres, 0 = no data. The
-voxel map is drawn into a z-buffer as voxel-sized discs, nearest first.
-When COLMAP is available, `process-capture` (or `splatrig refine-poses <dataset>
---output <new folder>`) replaces the LiDAR camera poses with poses solved from the
-photographs and put into the same world frame. `sparse/0` then starts from the
-COLMAP points plus the LiDAR map. `image-poses.jsonl` records
-`pose_source: colmap_rig_sfm_aligned_to_lidar`, and views COLMAP could not register
-are left out of both. The world frame, units and axes do not change.
+By default, `process-capture` samples panorama colours and creates rig and
+operator masks. `--no-colors` keeps grey LiDAR points and `--no-masks` skips
+mask generation. `masks/<image>` is an 8-bit grayscale image at photo resolution,
+with 0 for ignored pixels and 255 for usable pixels. See
+[dataset quality steps](HARDWARE.md#dataset-quality-steps).
 
-`--mesh-depth` writes the same camera-Z format plus `surface.ply`, a binary
-`depth-confidence/` mask per view and `depth-report.json`. Refine poses before
-generating depths. The [depth guide](DEPTH.md) describes the validity checks,
-independent landmark CSV and training split.
+With successful COLMAP refinement, `sparse/0/` contains the registered views
+and a combined COLMAP and LiDAR point set. `image-poses.jsonl` also omits
+unregistered views and records `pose_source: colmap_rig_sfm_aligned_to_lidar`.
+The solution stays in the LiDAR world frame. Use `--no-refine` during processing
+to keep the LiDAR poses. `refine-poses` can refine a separate copy later.
+
+`--depth` projects the voxel map as discs in a z-buffer. `--mesh-depth` casts
+camera rays at a reconstructed surface. Both store `depths/<image>` as 16-bit
+PNG at photo resolution, with camera Z in millimetres and 0 for invalid depth.
+Mesh depth also writes `surface.ply` and binary `depth-confidence/` images.
+See the [depth guide](DEPTH.md) for validity tests and conversion to metres.
+
+## Output reports
+
+| Job | File | What to inspect |
+| --- | --- | --- |
+| `process-capture` | `process.json` | Provisional status and reasons, `pose_source`, `steps` and `seconds_by_stage` |
+| `build-surface` | `surface-report.json` | Pose revision, visibility, triangles, patches and optional `optimization` statistics |
+| Mesh depth | `depth-report.json` | Geometry, thresholds and valid fraction for each image |
+| `check-alignment` | `alignment.json` and `residuals.csv` | Per-camera and per-landmark error in pixels |
+| `train` | `train.json` | Trainer settings, dataset, capture split and depth conversion |
+| Scoring | `evaluation/evaluation.json` and `evaluation/photos.csv` | Scores and photo coverage alongside `evaluation/index.html` |
+
+The [user guide](USAGE.md#find-your-results) shows how these directories fit together.

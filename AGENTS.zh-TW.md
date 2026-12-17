@@ -2,10 +2,9 @@
 
 [English](AGENTS.md) | **繁體中文**
 
-SplatRig 將相機與 LiDAR 掃描整理成具有一致相機位姿的 Gaussian splatting
-訓練資料。目前基礎版本實作合成資料重播、時鐘擬合、影像位姿配對、COLMAP
-種子模型匯出，以及選用的 ROS 2 里程計記錄器。MAX2 即時擷取、完整 GLIM
-串接與實機驗證各自列為後續里程碑。
+SplatRig 錄製與處理 LiDAR 和相機資料，產出網格與含位姿的 Gaussian splatting 訓練資料集。
+離線核心支援合成重播和 COLMAP 匯出。設備擷取、GLIM、CPU 網格重建、訓練與評估
+由選用整合功能提供。實機驗證仍在進行。
 
 ## 範圍與交付
 
@@ -27,7 +26,7 @@ SplatRig 將相機與 LiDAR 掃描整理成具有一致相機位姿的 Gaussian 
 
 - 資料格式、時間與座標：[資料格式](docs/FORMAT.zh-TW.md)。
 - 裝置、ROS、SLAM 與校正：[硬體整合](docs/HARDWARE.zh-TW.md)。
-- 架構與後續里程碑：[開發路線](docs/ROADMAP.zh-TW.md)。
+- [使用說明](docs/USAGE.zh-TW.md)、[系統架構](docs/ARCHITECTURE.zh-TW.md)與[開發路線](docs/ROADMAP.zh-TW.md)。
 - 專案技能：[SKILL.md](.agents/skills/splatrig-development/SKILL.md)。
 
 一般程式修改不盤點相鄰儲存庫或掃描資料集；只讀取相關模組與必要的文件區段。

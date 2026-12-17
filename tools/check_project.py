@@ -11,7 +11,8 @@ def main():
     documents += list((root / ".agents/skills").rglob("*.md"))
     errors = []
     pairs = ["README", "AGENTS", "CONTRIBUTING", "docs/FORMAT",
-             "docs/HARDWARE", "docs/ROADMAP", "docs/LOCAL_TESTS", "docs/DEPTH"]
+             "docs/HARDWARE", "docs/ROADMAP", "docs/LOCAL_TESTS", "docs/DEPTH",
+             "docs/USAGE", "docs/ARCHITECTURE"]
     for name in pairs:
         for suffix in [".md", ".zh-TW.md"]:
             if not (root / (name+suffix)).is_file():
