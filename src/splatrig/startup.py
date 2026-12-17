@@ -200,6 +200,7 @@ def checks(port=8090, gopro="auto", slam=True, environ=None, procs=None,
                          "sudo apt install ffmpeg"))
     out.append(person_check(environ))
     out.append(colmap_check(environ))
+    out.append(trainer_check(environ))
     out.append(Check("Console port", "ok", f"{port} free") if port_free(port) else
                Check("Console port", "fail", f"{port} is in use; a console may already be running",
                      f"open http://127.0.0.1:{port}/ or stop that console (Ctrl+C), or use --port"))
@@ -241,6 +242,18 @@ def colmap_check(environ=None, which=shutil.which) -> Check:
     if not os.access(program, os.X_OK):
         return Check("Pose refinement", "warn", f"{program} is not executable", fix)
     return Check("Pose refinement", "ok", f"COLMAP at {program}")
+
+
+def trainer_check(environ=None, which=shutil.which) -> Check:
+    """Whether the console can train: LichtFeld Studio from SPLATRIG_LICHTFELD or PATH."""
+    from .train import PROGRAM, TRAINER, trainer_program
+    program = trainer_program(os.environ if environ is None else environ, which)
+    fix = f"put 'export {TRAINER}=<{PROGRAM} program>' in ~/.config/splatrig/env"
+    if not program:
+        return Check("3DGS training", "warn", "off; datasets are trained elsewhere", fix)
+    if not os.access(program, os.X_OK):
+        return Check("3DGS training", "warn", f"{program} is not executable", fix)
+    return Check("3DGS training", "ok", f"LichtFeld Studio at {program}")
 
 
 def format_checks(results) -> str:

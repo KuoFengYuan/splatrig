@@ -51,9 +51,13 @@ clock-fit residuals alone do not establish exposure synchronization.
 - Add frame selection using measured image sharpness and coverage.
   Frames are chosen by trajectory spacing and predicted rotation blur; measured
   image sharpness and coverage remain.
-- Project sparse camera-Z depths with visibility/validity masks.
-- Test real datasets with a selected desktop trainer; record its version/settings.
-- Compare held-out photographs and independent geometric measurements.
+- Export camera Z by point projection or optional Poisson surface ray casting
+  with validity masks. See [depth and held-out views](DEPTH.md).
+- The console and `splatrig train` record the trainer version, command and
+  optional capture split. Scores cover the training photos by default or only
+  reserved positions when a split is requested.
+- `check-alignment` measures independent landmark reprojection error. Real
+  indoor and outdoor measurements and comparisons remain pending.
 
 Acceptance: one room, corridor, exterior and mixed indoor/outdoor dataset produce
 reproducible exports and actual trained models. Publish measured results only

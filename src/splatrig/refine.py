@@ -495,8 +495,16 @@ def refine_dataset(dataset: Path, output: Path, *, colmap=None, progress=None) -
     if not (dataset / "sparse/0/cameras.txt").is_file() or \
             not (dataset / "image-poses.jsonl").is_file():
         raise ValueError(f"{dataset} is not a SplatRig dataset folder")
+    # Depth images belong to the old camera poses. Rebuild them only in the copy.
+    depths = (dataset / "depths").is_dir()
+    mesh = depths and (dataset / "depth-report.json").is_file()
+    regenerate = {"depths"} if depths else set()
+    if mesh:
+        regenerate.update(("depth-confidence", "surface.ply", "depth-report.json"))
     with new_output(output, dataset) as root:
         for path in sorted(dataset.rglob("*")):
+            if path.relative_to(dataset).parts[0] in regenerate:
+                continue
             target = root / path.relative_to(dataset)
             if path.is_dir():
                 target.mkdir(parents=True, exist_ok=True)
@@ -509,4 +517,15 @@ def refine_dataset(dataset: Path, output: Path, *, colmap=None, progress=None) -
             report = refine_poses(root, Path(t) / "work", colmap=colmap, progress=progress)
         if not report["refined"]:
             raise ValueError(f"Poses not refined: {report['reason']}")
+        if depths:
+            from .depthmaps import scan_session, write_depth_maps, write_mesh_depth
+            from .session import read_json
+            if progress:
+                progress("depth")
+            if mesh:
+                settings = read_json(dataset / "depth-report.json")
+                report["depth"] = write_mesh_depth(root, root, session=scan_session(dataset),
+                                                   poisson_depth=settings["poisson_depth"])
+            else:
+                report["depth"] = write_depth_maps(root)
     return {**report, "dataset": str(output.resolve()), "source_dataset": str(dataset)}

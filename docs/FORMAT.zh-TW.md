@@ -259,4 +259,7 @@ COLMAP 點的觀測軌跡及影像 POINTS2D 都是空陣列，是有效初始化
 會以照片求得的位姿取代 LiDAR 相機位姿，並放回同一個世界座標。此時 `sparse/0` 的初始點為
 COLMAP 點加上 LiDAR 地圖；`image-poses.jsonl` 記錄 `pose_source: colmap_rig_sfm_aligned_to_lidar`，
 COLMAP 無法註冊的視角則同時從兩者中移除。世界座標、單位與座標軸不變。
-特徵軌跡、量測的畫質指標及訓練器執行屬於後續里程碑。
+
+`--mesh-depth` 使用相同的相機 Z 格式，另寫出 `surface.ply`、每個視角的
+`depth-confidence/` 二值遮罩和 `depth-report.json`。先完成位姿微調再產生深度圖。
+有效性檢查、獨立檢查點 CSV 與訓練分組見[深度指南](DEPTH.zh-TW.md)。

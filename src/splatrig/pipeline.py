@@ -279,6 +279,7 @@ def process_capture(capture, output: Path, *, camera_offset=None,
                     max_blur_px=0.75, width=7680,
                     view_size=1600, layout="lens", min_range_m=0.6, masks=True,
                     max_mask_fraction=0.25, colors=True, refine=True, depth=False, voxel_m=0.03,
+                    mesh_depth=False, poisson_depth=0,
                     max_voxels=2_000_000,
                     rig_radius_m=0.08, person_python=None,
                     glim_domain=73, min_clock_correlation=0.9, require_clock_fit=None,
@@ -300,7 +301,7 @@ def process_capture(capture, output: Path, *, camera_offset=None,
     progress, if given, is called with the name of each step as it starts.
     """
     from .colorize import colorize, session_panoramas
-    from .depthmaps import write_depth_maps
+    from .depthmaps import write_depth_maps, write_mesh_depth
     from .refine import refine_poses
     from .export import export_colmap
     from .geometry import Trajectory
@@ -313,6 +314,10 @@ def process_capture(capture, output: Path, *, camera_offset=None,
     from .selfmask import any_rule, estimate, in_bins, rig_rule, write_masks
     from .session import VoxelBudget, prepare
 
+    if depth and mesh_depth:
+        raise ValueError("Choose either --depth or --mesh-depth")
+    if poisson_depth and not mesh_depth:
+        raise ValueError("--poisson-depth needs --mesh-depth")
     timing, clock_started = {}, [None, time.monotonic()]
 
     def step(name):
@@ -495,7 +500,12 @@ def process_capture(capture, output: Path, *, camera_offset=None,
                     shutil.rmtree(path)
                 elif path.exists():
                     path.unlink()
-        if depth:
+        if mesh_depth:
+            step("depth")
+            timed = work / "session" if (work / "session/points.bin").is_file() else None
+            steps["depth"] = write_mesh_depth(work / "dataset", work / "dataset",
+                                              poisson_depth=poisson_depth, session=timed)
+        elif depth:
             step("depth")
             steps["depth"] = write_depth_maps(work / "dataset")
         poses = ("camera poses refined by COLMAP from the images; scale and gravity from "

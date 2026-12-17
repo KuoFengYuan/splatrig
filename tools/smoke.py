@@ -24,6 +24,13 @@ def main():
         report = run("validate", capture)
         run("replay", capture, "--output", base / "replay")
         run("export", capture, "--output", base / "colmap")
+        # The demo camera looks towards the centre of the room at Z = 1.52 m.
+        landmarks = base / "landmarks.csv"
+        landmarks.write_text("image,x_m,y_m,z_m,u_px,v_px\n00000001.png,0,0,1.52,80,60\n")
+        alignment = run("check-alignment", base / "colmap", landmarks,
+                        "--output", base / "alignment")
+        if not alignment["synthetic"] or alignment["rmse_px"] > 0.001:
+            raise RuntimeError("Analytic room centre projection changed")
         events = base / "events.csv"
         events.write_text("camera_ns,reference_ns\n0,1000000000\n"
                           "1000000000,2000100000\n2000000000,3000200000\n")

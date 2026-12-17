@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SplatRig · scene scores</title>
+<style>
+:root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;
+ --border:rgba(11,11,11,.10);--series:#257de0;--wash:rgba(37,125,224,.10);--dot:#8f8f8f;--warn:#8a5a00;--warnbg:#fff4d6;
+ font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--page);color:var(--ink)}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;
+ --grid:#303030;--axis:#474747;--border:rgba(255,255,255,.10);--series:#338ced;--wash:rgba(51,140,237,.14);--dot:#7a7a7a;
+ --warn:#f2c14e;--warnbg:#2c2410}}
+*{box-sizing:border-box}body{margin:0;font-size:14px;line-height:1.5}
+main{max-width:1180px;margin:0 auto;padding:24px 20px 56px}
+h1{font-size:22px;margin:0 0 2px;letter-spacing:-.3px}h2{font-size:15px;margin:0 0 2px}
+.sub{color:var(--ink2);margin:0 0 14px}.note{background:var(--warnbg);color:var(--warn);border-radius:8px;padding:9px 12px;margin:14px 0}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px 18px;margin:14px 0;position:relative}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
+.tile{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+.tile b{display:block;font-size:26px;font-weight:600;letter-spacing:-.4px}.tile span{color:var(--ink2);font-size:12.5px}
+.tile small{display:block;color:var(--ink2);font-size:12px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}.two .card{margin:0}
+svg{display:block;width:100%;overflow:visible}svg text{fill:var(--ink2);font-size:11.5px;font-variant-numeric:tabular-nums}
+svg text.value{fill:var(--ink)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;color:var(--ink2);font-size:12.5px;margin:2px 0 8px}
+.legend i{display:inline-block;vertical-align:middle;margin-right:6px}
+.key-line{width:18px;height:2px;background:var(--series);border-radius:1px}.key-mean{width:18px;height:1px;background:var(--ink2)}.key-dot{width:6px;height:6px;border-radius:50%;background:var(--dot)}
+.tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 10px;
+ font-size:12.5px;box-shadow:0 4px 14px rgba(0,0,0,.14);white-space:nowrap;z-index:2;display:none}
+.tip b{font-weight:600}.tip span{color:var(--ink2)}
+.views{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px;margin-top:10px}
+figure{margin:0}figure a{display:block;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:#000}
+figure img{display:block;width:100%;aspect-ratio:2/1;object-fit:cover;object-position:top}
+figcaption{font-size:12.5px;color:var(--ink2);margin-top:5px}figcaption b{color:var(--ink);font-weight:600}
+.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:5px 10px;border-bottom:1px solid var(--grid)}
+th{color:var(--ink2);font-weight:500;font-size:12.5px}th:first-child,td:first-child{text-align:left}
+details summary{cursor:pointer;color:var(--ink2)}a{color:var(--series)}dl{display:grid;grid-template-columns:max-content 1fr;gap:3px 16px;margin:8px 0 0}
+dt{color:var(--ink2)}dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:760px){.two{grid-template-columns:1fr}main{padding:16px 12px 40px}.views{grid-template-columns:1fr}.tile b{font-size:22px}}
+</style>
+<main>
+<h1 id="title">Scene scores</h1>
+<p class="sub" id="subtitle"></p>
+<div class="note" id="fit" hidden></div>
+<div class="note" id="skipped" hidden></div>
+<div class="tiles" id="tiles"></div>
+<section class="card" id="along"><h2>PSNR along the capture</h2><p class="sub" id="along-sub"></p>
+ <div class="legend"><span><i class="key-line"></i><span id="line-key"></span></span><span><i class="key-dot"></i>one photo</span><span><i class="key-mean"></i><span id="mean-key"></span></span></div>
+ <div class="plot"></div><div class="tip"></div></section>
+<div class="two">
+ <section class="card" id="histogram"><h2>How the photos are spread</h2><p class="sub">Photos in each 1 dB band of PSNR</p><div class="plot"></div><div class="tip"></div></section>
+ <section class="card" id="lenses"><h2>Each lens</h2><p class="sub">Mean PSNR, with the band that holds the middle 90% of its photos</p><div class="plot"></div><div class="tip"></div></section>
+</div>
+<section class="card" id="worst" hidden><h2>Lowest photos</h2><p class="sub" id="worst-sub"></p><div class="views"></div></section>
+<section class="card" id="typical" hidden><h2>Typical photos</h2><p class="sub">The photos at the 25th, 50th, 75th and 95th percentile of PSNR.</p><div class="views"></div></section>
+<section class="card"><h2>Numbers</h2>
+ <div class="table-wrap"><table id="lens-table"></table></div>
+ <p class="sub" style="margin-top:10px">Every scored photo is a row of <a href="photos.csv">photos.csv</a>; the set's scores are in <a href="evaluation.json">evaluation.json</a>.</p>
+ <details><summary>How it was scored</summary><dl id="how"></dl></details></section>
+</main>
+<script type="application/json" id="data">__SPLATRIG_DATA__</script>
+<script>
+"use strict";
+const {report: R, photos: P} = JSON.parse(document.getElementById("data").textContent);
+const $ = (id) => document.getElementById(id), N = P.image.length;
+const NS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs = {}, text) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; }
+function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+const dB = (v) => v.toFixed(2), f3 = (v) => v.toFixed(3);
+const lensName = (i) => P.lens[i] || `camera ${P.camera[i]}`;
+function ticks(lo, hi, want) { // round steps that cover lo..hi
+  if (!(hi > lo)) return [lo];
+  const raw = (hi - lo) / want, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(Math.round(v * 1e6) / 1e6); return out;
+}
+function tipAt(card, x, y, rows) { // rows: [value, label]
+  const tip = card.querySelector(".tip"); tip.replaceChildren(...rows.map(([value, label]) => el("div", {}, el("b", {textContent: value}), " ", el("span", {textContent: label}))));
+  tip.style.display = "block"; const box = card.getBoundingClientRect(), w = tip.offsetWidth;
+  tip.style.left = Math.max(4, Math.min(box.width - w - 4, x + 14)) + "px"; tip.style.top = Math.max(4, y - tip.offsetHeight - 10) + "px";
+}
+const hideTip = (card) => { card.querySelector(".tip").style.display = "none"; };
+
+// Header, tiles, notes
+document.title = `SplatRig · ${R.scene_run} · scene scores`;
+$("title").textContent = `Scene scores · ${R.scene_run}`;
+const tag = [R.synthetic && "Synthetic fixture", R.provisional && "Provisional calibration"].filter(Boolean).join(" · ");
+const eligible = R.holdout ? R.holdout.held_out_images.length : R.dataset_photos;
+const part = R.photos === eligible ? `all ${R.photos.toLocaleString()} photos` : `${R.photos.toLocaleString()} of ${eligible.toLocaleString()} photos` + (R.every > 1 ? ` (one in ${R.every})` : "");
+$("subtitle").textContent = [tag, R.scene, part + (R.holdout ? " from the holdout" : ""),
+  R.gaussians && `${R.gaussians.toLocaleString()} splats`, R.iterations && `${R.iterations.toLocaleString()} steps`].filter(Boolean).join(" · ");
+$("fit").hidden = false;
+$("fit").textContent = R.holdout
+  ? `Held-out views · 3DGS training used ${R.holdout.training_images.toLocaleString()} photos and excluded all views at ${R.holdout.held_out_ids.length} of ${R.holdout.positions} positions. Camera poses and seed points can use the full scan.`
+  : "Every scored photo was also used to train the scene. These scores measure fit to the training photos.";
+if (R.skipped.length) { $("skipped").hidden = false; $("skipped").textContent = `${R.skipped.length} photo${R.skipped.length > 1 ? "s" : ""} could not be scored, also at a second try, and ${R.skipped.length > 1 ? "are" : "is"} missing from the charts: ${R.skipped.slice(0, 8).join(", ")}${R.skipped.length > 8 ? ", …" : ""}. The reason is in evaluation.log; a GPU short of memory is the usual one.`; }
+const tiles = [[dB(R.psnr.mean), "PSNR, dB", `median ${dB(R.psnr.median)} · higher is better`], [f3(R.ssim.mean), "SSIM", "higher is better"],
+  [f3(R.lpips.mean), "LPIPS", "lower is better"]];
+if (R.psnr_aligned) tiles.push([dB(R.psnr_aligned.mean), "PSNR after alignment, dB", `${(R.psnr_aligned.mean - R.psnr.mean >= 0 ? "+" : "") + dB(R.psnr_aligned.mean - R.psnr.mean)} dB after shifting the render`]);
+if (R.mesh_depth) {
+  const pct = v => (100 * v).toFixed(1) + "%", coverage = R.mesh_depth.covered_fraction;
+  tiles.push([pct(coverage.median), "Depth coverage", `median across all views · minimum ${pct(coverage.min)}`]);
+}
+tiles.push([dB(R.psnr.p5), "PSNR of the lowest 5%, dB", `lowest photo ${dB(R.psnr.min)}`]);
+$("tiles").append(...tiles.map(([value, label, more]) => el("div", {className: "tile"}, el("span", {textContent: label}), el("b", {textContent: value}), el("small", {textContent: more}))));
+
+// Frames: the photos taken at one moment. Without frame numbers every photo is its own.
+const framed = P.frame.every((v) => v != null), frameOf = framed ? P.frame : P.image.map((_, i) => i + 1);
+const groups = new Map(); for (let i = 0; i < N; i++) { if (!groups.has(frameOf[i])) groups.set(frameOf[i], []); groups.get(frameOf[i]).push(i); }
+let frames = [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([frame, members]) => ({frame, members, mean: members.reduce((s, i) => s + P.psnr[i], 0) / members.length}));
+const single = frames.length === N;
+if (single) { const half = Math.max(2, Math.round(N / 120)); frames = frames.map((f, k) => { const near = frames.slice(Math.max(0, k - half), k + half + 1); return {...f, mean: near.reduce((s, g) => s + P.psnr[g.members[0]], 0) / near.length}; }); }
+$("along-sub").textContent = framed ? `Frame number runs in capture order; a frame is the ${Math.round(N / frames.length)} photos taken at one moment` : "Photos in name order";
+$("line-key").textContent = single ? "running mean" : "mean of the frame's photos";
+$("mean-key").textContent = `mean of all photos, ${dB(R.psnr.mean)} dB`;
+
+function drawAlong() {
+  const card = $("along"), plot = card.querySelector(".plot"), W = plot.clientWidth, H = 300, m = {l: 40, r: 14, t: 8, b: 30};
+  const lo = Math.floor(R.psnr.min - .5), hi = Math.ceil(R.psnr.max + .5), x0 = frames[0].frame, x1 = frames[frames.length - 1].frame;
+  const X = (v) => m.l + (W - m.l - m.r) * (x1 === x0 ? .5 : (v - x0) / (x1 - x0)), Y = (v) => m.t + (H - m.t - m.b) * (1 - (v - lo) / (hi - lo));
+  const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": "PSNR of every photo along the capture, with the mean of each frame"});
+  for (const v of ticks(lo, hi, 5)) { s.append(svg("line", {x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: "var(--grid)"}), svg("text", {x: m.l - 7, y: Y(v) + 4, "text-anchor": "end"}, v)); }
+  for (const v of ticks(x0, x1, Math.max(2, Math.floor(W / 80)))) if (Number.isInteger(v)) s.append(svg("text", {x: X(v), y: H - m.b + 17, "text-anchor": "middle"}, v.toLocaleString()));
+  s.append(svg("line", {x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: "var(--axis)"}), svg("text", {x: m.l, y: H - 1}, framed ? "frame" : "photo"), svg("text", {x: 2, y: m.t + 4}, "dB"));
+  const dots = svg("g", {fill: "var(--dot)", "fill-opacity": N > 1500 ? .35 : .55});
+  for (let i = 0; i < N; i++) dots.append(svg("circle", {cx: X(frameOf[i]).toFixed(1), cy: Y(P.psnr[i]).toFixed(1), r: N > 1500 ? 1.4 : 2}));
+  s.append(dots, svg("path", {d: frames.map((f, k) => `${k ? "L" : "M"}${X(f.frame).toFixed(1)} ${Y(f.mean).toFixed(1)}`).join(""), fill: "none", stroke: "var(--series)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round"}));
+  s.append(svg("line", {x1: m.l, x2: W - m.r, y1: Y(R.psnr.mean), y2: Y(R.psnr.mean), stroke: "var(--ink2)"}));
+  const hair = svg("line", {y1: m.t, y2: H - m.b, stroke: "var(--ink2)", visibility: "hidden"}), mark = svg("circle", {r: 4.5, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 2, visibility: "hidden"});
+  s.append(hair, mark); plot.replaceChildren(s);
+  s.addEventListener("pointermove", (event) => {
+    const box = s.getBoundingClientRect(), px = (event.clientX - box.left) * W / box.width;
+    let best = frames[0]; for (const f of frames) if (Math.abs(X(f.frame) - px) < Math.abs(X(best.frame) - px)) best = f;
+    const low = best.members.reduce((a, i) => (P.psnr[i] < P.psnr[a] ? i : a));
+    hair.setAttribute("x1", X(best.frame)); hair.setAttribute("x2", X(best.frame)); hair.setAttribute("visibility", "visible");
+    mark.setAttribute("cx", X(best.frame)); mark.setAttribute("cy", Y(best.mean)); mark.setAttribute("visibility", "visible");
+    const rows = [[`${dB(best.mean)} dB`, single ? `running mean at ${P.image[low]}` : `mean of frame ${best.frame.toLocaleString()}`]];
+    rows.push([`${dB(P.psnr[low])} dB`, single ? lensName(low) : `lowest: ${lensName(low)} · ${P.image[low]}`]);
+    tipAt(card, plot.offsetLeft + X(best.frame) * box.width / W, plot.offsetTop + Y(best.mean) * box.height / H, rows);
+  });
+  s.addEventListener("pointerleave", () => { hair.setAttribute("visibility", "hidden"); mark.setAttribute("visibility", "hidden"); hideTip(card); });
+}
+
+function drawHistogram() {
+  const card = $("histogram"), plot = card.querySelector(".plot"), W = plot.clientWidth, H = 240, m = {l: 40, r: 10, t: 14, b: 30};
+  const lo = Math.floor(R.psnr.min), hi = Math.floor(R.psnr.max) + 1, bins = Array.from({length: hi - lo}, () => 0);
+  for (const v of P.psnr) bins[Math.min(bins.length - 1, Math.floor(v) - lo)]++;
+  const top = Math.max(...bins), yt = ticks(0, top, 4), ymax = Math.max(top, yt[yt.length - 1]);
+  const band = (W - m.l - m.r) / bins.length, wide = Math.min(24, Math.max(2, band - 2)), Y = (v) => m.t + (H - m.t - m.b) * (1 - v / ymax);
+  const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": "Number of photos in each 1 dB band of PSNR"});
+  for (const v of yt) s.append(svg("line", {x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: "var(--grid)"}), svg("text", {x: m.l - 7, y: Y(v) + 4, "text-anchor": "end"}, v.toLocaleString()));
+  const every = Math.ceil(bins.length / Math.max(2, Math.floor((W - m.l - m.r) / 38)));
+  bins.forEach((count, k) => {
+    const cx = m.l + band * (k + .5), y = Y(count), h = H - m.b - y, r = Math.min(4, h, wide / 2);
+    if (count) { const bar = svg("path", {d: `M${cx - wide / 2} ${H - m.b}V${y + r}q0 ${-r} ${r} ${-r}H${cx + wide / 2 - r}q${r} 0 ${r} ${r}V${H - m.b}Z`, fill: "var(--series)"});
+      const hit = svg("rect", {x: cx - band / 2, y: m.t, width: band, height: H - m.t - m.b, fill: "transparent"});
+      hit.addEventListener("pointermove", () => { bar.setAttribute("fill-opacity", .75); tipAt(card, plot.offsetLeft + cx, plot.offsetTop + y, [[count.toLocaleString(), `photos at ${lo + k}–${lo + k + 1} dB`], [`${(100 * count / N).toFixed(1)}%`, "of the scored photos"]]); });
+      hit.addEventListener("pointerleave", () => { bar.removeAttribute("fill-opacity"); hideTip(card); }); s.append(bar, hit); }
+    if (k % every === 0) s.append(svg("text", {x: m.l + band * k, y: H - m.b + 17, "text-anchor": "middle"}, lo + k));
+  });
+  s.append(svg("line", {x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: "var(--axis)"}), svg("text", {x: W - m.r, y: H - 1, "text-anchor": "end"}, "PSNR, dB"), svg("text", {x: 2, y: m.t - 3}, "photos"));
+  plot.replaceChildren(s);
+}
+
+function drawLenses() {
+  const card = $("lenses"), plot = card.querySelector(".plot"), W = plot.clientWidth, rows = R.cameras, row = 26, m = {l: 96, r: 52, t: 6, b: 30}, H = m.t + m.b + row * rows.length;
+  const lo = Math.floor(Math.min(...rows.map((c) => c.psnr_p5)) - .5), hi = Math.ceil(Math.max(...rows.map((c) => c.psnr_p95)) + .5), X = (v) => m.l + (W - m.l - m.r) * (v - lo) / (hi - lo);
+  const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": "Mean PSNR of each lens"});
+  for (const v of ticks(lo, hi, Math.max(2, Math.floor((W - m.l - m.r) / 70)))) s.append(svg("line", {x1: X(v), x2: X(v), y1: m.t, y2: H - m.b, stroke: "var(--grid)"}), svg("text", {x: X(v), y: H - m.b + 17, "text-anchor": "middle"}, v));
+  s.append(svg("text", {x: W - m.r, y: H - 1, "text-anchor": "end"}, "PSNR, dB"));
+  rows.forEach((c, k) => {
+    const y = m.t + row * (k + .5), name = c.lens || `camera ${c.camera}`;
+    const band = svg("line", {x1: X(c.psnr_p5), x2: X(c.psnr_p95), y1: y, y2: y, stroke: "var(--series)", "stroke-opacity": .3, "stroke-width": 6, "stroke-linecap": "round"});
+    const dot = svg("circle", {cx: X(c.psnr), cy: y, r: 5, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 2});
+    const hit = svg("rect", {x: 0, y: y - row / 2, width: W, height: row, fill: "transparent"});
+    hit.addEventListener("pointermove", () => tipAt(card, plot.offsetLeft + X(c.psnr), plot.offsetTop + y, [[`${dB(c.psnr)} dB`, `${name} · mean of ${c.photos.toLocaleString()} photos`], [`${dB(c.psnr_p5)}–${dB(c.psnr_p95)} dB`, "middle 90%"], [f3(c.ssim), "SSIM"], [f3(c.lpips), "LPIPS"]]));
+    hit.addEventListener("pointerleave", () => hideTip(card));
+    s.append(svg("text", {x: m.l - 10, y: y + 4, "text-anchor": "end"}, name.length > 13 ? name.slice(0, 12) + "…" : name), band, dot, svg("text", {x: W - m.r + 8, y: y + 4, class: "value"}, dB(c.psnr)), hit);
+  });
+  plot.replaceChildren(s);
+}
+
+// The trainer's picture is photograph | render; with masks it repeats that row with the masked pixels black, then with only those.
+const pictureRows = R.masks ? 3 : 1;
+$("worst-sub").textContent = "Photograph on the left, the scene rendered from the same camera on the right. Open a picture for full size" + (R.masks ? ", with the masked pixels blacked out in its second row." : ".");
+function views(id, rows) {
+  const pictured = rows.filter((row) => row.picture); if (!pictured.length) return;
+  $(id).hidden = false;
+  $(id).querySelector(".views").append(...pictured.map((row) => el("figure", {},
+    el("a", {href: row.picture, target: "_blank", rel: "noopener"}, el("img", {src: row.picture, loading: "lazy", alt: `${row.image}: photograph and render`, onload() { this.style.aspectRatio = `${this.naturalWidth} / ${this.naturalHeight / pictureRows}`; }})),
+    el("figcaption", {}, el("b", {textContent: `${dB(row.psnr)} dB`}), ` · SSIM ${f3(row.ssim)} · LPIPS ${f3(row.lpips)} · ${row.image}` +
+      (row.lens ? ` · ${row.lens}` : "") + (row.frame != null ? ` · frame ${row.frame}` : "") + (row.percentile ? ` · ${row.percentile}th percentile` : "")))));
+}
+views("worst", R.worst); views("typical", R.typical);
+if (R.pictures_note) $("worst").after(el("div", {className: "note", textContent: `The pictures could not be made: ${R.pictures_note}`}));
+
+const cell = (text, tag = "td") => el(tag, {textContent: text});
+$("lens-table").append(el("tr", {}, ...["Lens", "Photos", "PSNR, dB", "Lowest 5%", "SSIM", "LPIPS"].map((t) => cell(t, "th"))),
+  ...R.cameras.map((c) => el("tr", {}, cell(c.lens || `camera ${c.camera}`), cell(c.photos.toLocaleString()), cell(dB(c.psnr)), cell(dB(c.psnr_p5)), cell(f3(c.ssim)), cell(f3(c.lpips)))),
+  el("tr", {}, cell("All"), cell(R.photos.toLocaleString()), cell(dB(R.psnr.mean)), cell(dB(R.psnr.p5)), cell(f3(R.ssim.mean)), cell(f3(R.lpips.mean))));
+const how = [["Scene", `${R.scene} of ${R.scene_run}`], ["Dataset", R.dataset], ["Photos", `${part}${R.skipped.length ? `; ${R.skipped.length} could not be scored` : ""}${R.retried ? `; ${R.retried} scored at a second try or not at all` : ""}`],
+  ["Depth", {off: "Off", dataset: "Existing depth maps", mesh: "LiDAR mesh with confidence masks"}[R.depth_mode] || "Off"],
+  ["Masks", R.masks ? "Masked pixels (people, the rig) are left out of every score, as in training" : "None: every pixel is scored"],
+  ["Exposure", "The scene is scored as exported, without the per-photo exposure model fitted beside it in training, so exposure differences between photos count against it"],
+  ["Alignment", R.psnr_aligned ? "The second PSNR measures fit after the trainer shifts each render onto its photo" : "Not measured: the scene was trained without calibration correction"],
+  ["Trainer", `${R.trainer_version || "version unknown"} · ${R.commands.map((c) => c.slice(1).join(" ")).join("  ·  ")}`], ["Time", `${Math.round(R.seconds)} s`]];
+$("how").append(...how.flatMap(([k, v]) => [el("dt", {textContent: k}), el("dd", {textContent: v})]));
+
+function draw() { drawAlong(); drawHistogram(); if (R.cameras.length > 1) drawLenses(); else { $("lenses").hidden = true; $("lenses").parentElement.style.gridTemplateColumns = "1fr"; } }
+draw(); let width = innerWidth; addEventListener("resize", () => { if (innerWidth !== width) { width = innerWidth; draw(); } });
+</script>
+</html>

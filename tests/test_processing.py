@@ -9,9 +9,11 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
+from splatrig.library import Library
 from splatrig.live import Camera, LidarState, Recorder, make_handler
 from splatrig.processing import Processor, camera_offset, unique_folder
 
@@ -221,6 +223,37 @@ class ProcessorTests(unittest.TestCase):
         note = self.processor.interrupted()
         self.assertIn("nothing was published", note)
         self.assertIn(".calibration-capture-rot-work", note)
+
+    def test_default_project_inherits_the_mount_and_writes_only_new_results(self):
+        home = self.captures.parent
+        project = home / "project"
+        root = project / "runs"
+        old = home / "splatrig-runs"
+        calibration = old / "calibration-rotation-2/calibration.json"
+        calibration.parent.mkdir(parents=True)
+        calibration.write_text("{}")
+        stored = json.dumps({"camera_offset": [0, 0, 0.1], "calibration": str(calibration),
+                             "training": {"iterations": 1200}})
+        (old / "console.json").write_text(stored)
+        capture(self.captures, "rotation")
+        capture(self.captures, "scan")
+        with patch.dict(os.environ, HOME=str(home), SPLATRIG_REPO=str(project)):
+            self.assertIsNone(Processor(self.captures, home / "custom").calibration())
+            self.assertIsNone(Processor(home / "other", root).calibration())
+            processor = Processor(self.captures, root, process=self.jobs.process)
+            self.assertEqual(processor.calibration(), calibration)
+            self.assertEqual(processor.training["iterations"], 1200)
+            self.assertEqual(processor.settings["camera_offset"], [0, 0, 0.1])
+            entry = Library(self.captures, root).entry("rotation", calibration=calibration)
+            self.assertTrue(entry["current_calibration"])
+            processor.start("dataset", "scan", [0, 0, 0.2])
+            job = wait(processor)
+            self.assertIsNone(job["error"])
+            self.assertEqual(Path(job["output"]), root / "scan")
+            self.assertTrue((root / "console.json").is_file())
+            self.assertEqual(Processor(self.captures, root).settings["camera_offset"], [0, 0, 0.2])
+            self.assertEqual((old / "console.json").read_text(), stored)
+            self.assertFalse((old / "scan").exists())
 
     def test_unreadable_settings_start_empty(self):
         self.root.mkdir()

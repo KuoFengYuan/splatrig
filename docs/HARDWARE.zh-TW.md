@@ -264,11 +264,18 @@ tools/splatrig-ros live            # 只用 LiDAR 時加 --gopro none
     - 面板顯示目前步驟，完成後顯示結果或錯誤。
     - 錄製中不能開始處理，處理中也不能開始錄製。
   - 輸出位置：
-    - 結果放在 `--output-root`（預設 `~/splatrig-runs`）。
-    - 校正檔放在 `calibration-<錄影>`，資料集放在 `<錄影>`。
+    - 從桌面、`start` 或 `live` 啟動時，預設將結果存到 SplatRig 專案的 `runs/`。
+      只安裝 wheel 而沒有專案原始碼時，使用目前工作目錄下的 `runs/`。
+      可用 `--output-root` 指定其他位置。
+    - 舊結果保留在原處。要查看原本的掃描庫，請執行
+      `tools/splatrig-ros start --output-root ~/splatrig-runs`。
+    - 校正檔放在 `calibration-<錄影>`，資料集放在 `<錄影>`，用它訓練的場景放在同一個資料夾裡的
+      `<錄影>/splat`。
     - 重複處理會加上 `-2`、`-3`，不會覆蓋舊的。
   - 記住的設定：
     - 最新的校正檔與相機位移存在 `<output-root>/console.json`。
+    - 使用預設錄影與輸出目錄時，若尚無 `runs/console.json`，介面會讀取原本的
+      `~/splatrig-runs/console.json`。後續設定只寫入 `runs/console.json`。
     - 存好後，Map 視角會立即畫出相機位姿。
     - 重新啟動介面時會沿用這些設定，除非指定了 `--calibration` 或 `--camera-offset`；
       用這兩個參數指定的值會成為新的設定。
@@ -376,6 +383,112 @@ tools/splatrig-ros live            # 只用 LiDAR 時加 --gopro none
     266,957 個點，104 張照片的位姿全部完成精修（0.90 px），耗時 87 秒。
 
   SplatRig Capture 之後提供的來源還沒有檢查。
+
+### 從介面訓練
+
+有 LichtFeld Studio 時（`SPLATRIG_LICHTFELD`，或 PATH 上的 `LichtFeld-Studio`；`doctor` 在
+3DGS training 一項回報），有資料集的掃描會出現 **Train 3DGS scene**。訓練和校正、資料集排在
+同一個佇列（`train.py`、`processing.py`）。
+- **執行內容**：`LichtFeld-Studio --headless … -d <資料集> -o <工作資料夾>`，下面每一項設定都
+  寫在指令上，所以結果不受訓練器預設值改變的影響。LichtFeld Studio 是 GPL-3.0；SplatRig 只把
+  它當程式啟動，不包含它的任何部分。
+- **設定**：列在掃描的按鈕下方，預設展開，分四組。包含訓練器選項以及
+  SplatRig 的深度和評分設定。
+
+  | 設定 | 訓練器選項 | 平常的值 |
+  |---|---|---|
+  | Steps（步數） | `-i` | 15,000 |
+  | Step scale（步數縮放） | `--steps-scaler`；縮放整個 30,000 步的排程，並取代步數 | 不用 |
+  | Colour detail（SH 階數） | `--sh-degree` | 3 |
+  | Most splats（最多 splat 數） | `--max-cap` | 5,000,000 |
+  | Image size（影像大小） | `-r`（auto、原尺寸、1/2、1/4、1/8） | auto |
+  | Widest image（影像寬度上限） | `--max-width`，0 為不限 | 3840 |
+  | Origin（原點） | `--centralize` | 照掃描的座標（`off`） |
+  | File format（檔案格式） | `--export`（ply、sog、spz） | ply |
+  | Exposure correction（曝光校正） | `--exposure-correction`、`--ppisp`、`--bilateral-grid` 或不用 | 曝光加區域格點 |
+  | Mip filter（Mip 濾波） | `--enable-mip` | 關 |
+  | Masks（遮罩） | `--mask-mode`，資料集有 `masks/` 時才加 | ignore |
+  | Calibration correction | 關閉時加 `--no-calibration-correction` | 開 |
+  | Keep images in memory（影像留在記憶體） | 關閉時加 `--no-cpu-cache` | 開 |
+  | LiDAR depth（LiDAR 深度） | SplatRig 的 `--depth-mode`，可用 off、dataset 或 mesh | 關 |
+  | Depth weight（深度權重） | 公制深度監督的 `--depth-weight` | 0.05 |
+  | Hold out every Nth position（每 N 個位置留一個） | SplatRig 的 `--holdout-every`，0 為全部拿來訓練 | 0 |
+  | Score every Nth photo（每 N 張評分一張） | 無；決定訓練後的評分，0 為不評分 | 1 |
+
+  - 原點選「照掃描的座標」以外的值，場景會離開掃描的座標，不再和 LiDAR 點雲對齊。
+  - 訓練器不會接受的值，在按下 Train 時就會被拒絕並說明原因。
+  - 上一次開始訓練時的設定存在 `<output-root>/console.json`，下次會再帶出來，重啟後也一樣。
+  - 色彩使用無 EXIF 的 8-bit PNG。尚未提供法向量監督。
+  - [網格深度與整個位置留出](DEPTH.zh-TW.md)可以分開使用或同時開啟。
+- **順序**：這筆掃描的資料集還在製作或排隊時也可以按。訓練會排在後面，開始時取最新的資料集。
+  沒有資料集、也沒有正在做的，就會拒絕。
+- **進度**：載入、訓練、儲存、評分。選用網格時會先建網格。訓練到第幾步約每秒從訓練器輸出的結尾讀一次，
+  用來填滿進度條。評分時訓練器不回報進度。
+- **輸出**：`<output-root>/<錄影>/splat/`，就在訓練所用資料集的資料夾裡，內含
+  - `splat.ply`：訓練好的場景（選其他格式時是 `splat.sog` 或 `splat.spz`）；
+  - `train.json`：來自哪個資料集資料夾和哪一次處理、訓練器的路徑與版本、指令、設定、步數、
+    splat 數、秒數，以及有沒有用遮罩；
+  - `train.log`：訓練器的輸出；
+  - `evaluation/`：評分（見下面的「評分」），場景就位後才加上。
+
+  訓練器成功後資料夾才會出現。失敗時留下 `<錄影>/.splat-failed` 和記錄檔，錯誤訊息會帶出
+  訓練器最後幾行。資料集只讀不寫。
+- **空間**：輸出位置的可用空間少於「每個允許的 splat 1 kB」時拒絕執行：500 萬個就是 5 GB。
+  500 萬個 splat 時，場景 1.2 GB，
+  訓練器的專案檔 1.7 GB，改寫時會暫時多一份。匯出後專案檔會刪除（`train --keep-project` 保留，可在 LichtFeld
+  接續訓練）。
+- **重訓與刪除**：**Train again** 寫到 `<錄影>/splat-2`，舊的場景保留；顯示的是最新的。
+  訓練之後又重做資料集時，新資料集是 `<錄影>-2`，場景留在 `<錄影>`，掃描會註明場景是舊資料集的。
+  **Delete 3DGS scene** 刪除場景、保留資料集。**Delete dataset** 清掉資料夾裡資料集工作寫出的內容，
+  保留裡面的 `splat` 資料夾（以及你自己放在那裡的 `mesh` 資料夾）。刪除掃描會把整個資料夾移到「最近刪除」。
+- **Open the scene** 在執行介面的電腦上啟動 `LichtFeld-Studio -v splat.ply`。需要桌面環境；
+  沒有時請自行開啟該路徑。
+- 訓練中**關閉介面**會停止訓練器、刪掉它已寫出的部分，不會發布任何結果；
+  `<錄影>/.splat-work` 裡留著記錄檔。
+- **評分**：場景就位後，從每 N 張照片的相機位置渲染場景，再和照片比較（`evaluate.py`）。
+  SplatRig 不渲染：由 `LichtFeld-Studio eval splat.ply -d <資料集> --eval-all` 來做，影像大小、
+  遮罩、原點和 mip 濾波都和訓練時一樣，每張照片得到 PSNR、SSIM、LPIPS。
+  - `evaluation/index.html` 是報表，由 **Quality report** 開啟：整組的分數、沿拍攝路徑的 PSNR
+    （每張照片和每個位置的平均）、照片的分布、各鏡頭，以及分數最低的 12 張和 4 張典型照片
+    （第 25、50、75、95 百分位）與渲染的對照。`evaluation.json` 是整組和各鏡頭的分數，
+    `photos.csv` 每張照片一列，`views/` 是對照圖，`evaluation.log` 是訓練器的輸出。
+  - 對照圖來自只跑這幾張照片的第二次執行，所以訓練器不必替每張照片都寫一張圖（1600 px 時
+    每張約 8 MB）。
+  - 預設分數衡量場景與訓練照片的吻合程度。設定留出位置後只評留出的照片。
+    評分使用匯出的場景，不含每張照片的曝光模型，因此照片間的曝光差異會扣分。
+    遮罩內的像素維持不計分。
+  - 第二個 PSNR 是把渲染對齊照片後再量的。造成差異的因素很多，包含位姿與時間誤差。
+  - 每 N 張是照檔名順序數的。如果這樣每次都落在同樣的鏡頭上（8 個鏡頭取每 8 張），會改用下一個
+    能涵蓋所有鏡頭的 N。
+  - 評分失敗時場景維持原狀，完成的工作會說明原因，記錄檔留在 `splat/.evaluation-failed`。
+  - `splatrig evaluate <場景資料夾>` 可替還沒有評分的場景評分，例如這個步驟出現之前訓練的
+    （`--every`、`--worst`、`--replace`、`--dataset`、`--trainer`）。
+- 指令列的同一件事：`splatrig train <資料集> --output <資料夾>`，設定就是選項
+  （`--iterations`、`--steps-scaler`、`--sh-degree`、`--max-cap`、`--resize`、`--max-width`、
+  `--centralize`、`--export`、`--appearance`、`--mip`、`--mask-mode`、
+  `--no-calibration-correction`、`--no-cpu-cache`、`--depth-mode`、`--holdout-every`、`--score-every`），另有 `--trainer`、
+  `--keep-project`。
+- 2026-12-09 以 LichtFeld Studio `db1fa62f2`、RTX 5070 檢查，資料是 91 個位置的手機掃描
+  （728 張影像，1600 px）：
+  - 指令列、平常的設定：5,000,000 個 splat，386 秒，`splat.ply` 1.24 GB；訓練後資料集資料夾
+    沒有變動；
+  - 從頁面、步數縮放 0.25、2,000,000 個 splat、spz、開 mip 濾波：7,500 步，173 秒，
+    `splat.spz` 33 MB；訓練中頁面顯示目前步數，結束後設定有再帶出來；
+  - 頁面在 1280 px 與 390 px 寬度下檢查過。
+  - 沒有用真的訓練器檢查的：排在資料集工作後面的訓練，以及訓練中關閉介面。這兩項在測試裡
+    用替身訓練器涵蓋。
+- 評分於 2026-12-10 以同一版訓練器和 GPU 檢查，資料是 312 個位置的掃描（8 個鏡頭共 2,496 張
+  影像，1600 px）和它 5,000,000 個 splat 的場景：
+  - `splatrig evaluate` 評完全部 2,496 張花了 898 秒，當時 GPU 還有別的工作在用（訓練本身是
+    380 秒）：PSNR 29.56 dB、SSIM 0.941、LPIPS 0.250，對齊後 PSNR 30.23 dB。`evaluation/` 共
+    118 MB，幾乎都是那 16 張對照圖。分數最低的照片都對著霧面玻璃隔板。
+  - 第一次執行時，共用的 GPU 一度沒有記憶體，訓練器跳過了 12 張。現在被跳過的照片會單獨再評
+    一次；這個第二次嘗試只用替身訓練器跑過。
+  - `splatrig train` 用 300 步加 `--score-every 8`：訓練後評了 278 張，實際是每 9 張一張，
+    好讓 8 個鏡頭都評到，花了 76 秒。
+  - 報表在 1280 px 與 390 px 寬度、淺色與深色下檢查過；介面裡掃描的分數那一行、
+    **Quality report** 和 Scoring 設定也在這兩種寬度下檢查過。
+  - 沒有用真的訓練器檢查的：從頁面開始的訓練一路跑完評分步驟。測試裡用替身訓練器涵蓋。
 
 ## GLIM 串接
 
@@ -782,7 +895,8 @@ roll 繞相機前方軸），因此 rig 維持 `uncalibrated`；相機時鐘為�
     | `0350159a0`，同一批影像改成 JPEG | 26.5 |
     | `0350159a0`，刪掉它在 `src/io/pipelined_image_loader.cpp` 新增的三行 | 26.6 |
 
-  - 已回報到上游：MrNeRF/LichtFeld-Studio#4345。修好之前，請用更早的版本，或刪掉那三行。
+  - 已回報到上游：MrNeRF/LichtFeld-Studio#4345，並在 `edca66079`（2026-12-03，#4346）修正。
+    請用含這個 commit 的版本，或 `0350159a0` 之前的版本。
   - 2026-11-19 之後的版本預設開啟 calibration correction，會替每張訓練照片擬合一個小幅的
     影像位移。評分時的渲染不套用這個位移，所以未對齊的 PSNR 看起來比較低：
     - 同一段掃描訓練 30k 步後為 30.5，`fa05c8022` 為 32.9；

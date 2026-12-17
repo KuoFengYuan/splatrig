@@ -18,6 +18,7 @@ from .livox import import_livox
 from .max2 import extract as extract_max2
 from .rosview import run as view_pointcloud
 from .panorama import INTERPOLATIONS, PRESETS, panorama_views
+from .paths import default_output_root
 from .ros import record_poses
 from .session import prepare, write_json
 
@@ -82,8 +83,6 @@ def parser():
                        help="calibration.json from calibrate-gyro, to show the camera pose")
     start.add_argument("--camera-offset", type=float, nargs=3, metavar=("X", "Y", "Z"),
                        help="MAX2 center in the LiDAR frame, meters (default: the last one used)")
-    start.add_argument("--output-root", type=Path, default=Path.home() / "splatrig-runs",
-                       help="Where the console writes calibrations and datasets")
     start.add_argument("--driver-launch", default="msg_MID360s_launch.py",
                        help="livox_ros_driver2 launch file for this LiDAR model")
     doctor = commands.add_parser(
@@ -104,8 +103,10 @@ def parser():
                       help="calibration.json from calibrate-gyro, to show the camera pose")
     live.add_argument("--camera-offset", type=float, nargs=3, metavar=("X", "Y", "Z"),
                       help="MAX2 center in the LiDAR frame, meters (default: the last one used)")
-    live.add_argument("--output-root", type=Path, default=Path.home() / "splatrig-runs",
-                      help="Where the console writes calibrations and datasets")
+    output_root = default_output_root()
+    for command in (start, live):
+        command.add_argument("--output-root", type=Path, default=output_root,
+                             help="Console results and settings (default: %(default)s)")
     live.add_argument("--lidar-topic", default="/livox/lidar")
     live.add_argument("--imu-topic", default="/livox/imu")
     glim = commands.add_parser(
@@ -167,8 +168,9 @@ def parser():
                          help="Keep map points gray instead of colouring them from the panoramas")
     process.add_argument("--no-refine", action="store_true",
                          help="Keep the LiDAR poses instead of refining them with COLMAP")
-    process.add_argument("--depth", action="store_true",
-                         help="Also write depths/: LiDAR depth maps for depth-supervised training")
+    depths = process.add_mutually_exclusive_group()
+    depths.add_argument("--depth", action="store_true",
+                        help="Write depths/ by projecting LiDAR points")
     process.add_argument("--voxel", type=float, default=0.03,
                          help="Map point spacing for 3DGS initialization, meters")
     process.add_argument("--width", type=int, default=7680,
@@ -180,10 +182,91 @@ def parser():
         "refine-poses", help="Copy a dataset into a new folder with COLMAP-refined poses")
     refine.add_argument("dataset", type=Path, help="A dataset/ folder from process-capture")
     refine.add_argument("--output", type=Path, required=True, help="New dataset folder")
+    train = commands.add_parser(
+        "train", help="Train a 3DGS scene from a dataset with LichtFeld Studio")
+    train.add_argument("dataset", type=Path, help="A dataset/ folder from process-capture")
+    train.add_argument("--output", type=Path, required=True, help="New folder for the scene")
+    train.add_argument("--iterations", type=int, default=15000, help="Training steps")
+    train.add_argument("--steps-scaler", type=float,
+                       help="Scale the trainer's whole 30,000-step schedule instead of "
+                            "--iterations (0.5 gives 15,000 steps)")
+    train.add_argument("--sh-degree", type=int, default=3, choices=(0, 1, 2, 3),
+                       help="Colour detail by viewing direction")
+    train.add_argument("--max-cap", type=int, default=5_000_000, help="Most splats")
+    train.add_argument("--resize", default="auto", choices=("auto", "1", "2", "4", "8"),
+                       help="Reduce the images by this factor")
+    train.add_argument("--max-width", type=int, default=3840,
+                       help="Widest image in pixels; 0 for no limit")
+    train.add_argument("--centralize", default="off",
+                       choices=("off", "by_pointcloud", "by_cameras"),
+                       help="off keeps the scene in the dataset's coordinates")
+    train.add_argument("--export", default="ply", choices=("ply", "sog", "spz"),
+                       help="File format of the scene")
+    train.add_argument("--appearance", default="exposure",
+                       choices=("exposure", "ppisp", "bilateral", "none"),
+                       help="How exposure and colour differences between photos are absorbed")
+    train.add_argument("--mip", action="store_true", help="Anti-aliasing filter")
+    train.add_argument("--no-cpu-cache", action="store_true",
+                       help="Do not keep decoded images in memory")
+    train.add_argument("--mask-mode", default="ignore",
+                       choices=("ignore", "none", "segment", "segment_and_ignore",
+                                "alpha_consistent"),
+                       help="What the dataset's masks do; ignore leaves masked pixels out")
+    train.add_argument("--no-calibration-correction", action="store_true",
+                       help="No per-photo warp for what the poses and timing missed")
+    train.add_argument("--score-every", type=int, default=1,
+                       help="After training, score the scene against every Nth photo; "
+                       "0 skips the scoring (default: 1, every photo)")
+    train.add_argument("--holdout-every", type=int, default=0, metavar="N",
+                       help="Reserve all views of every Nth capture for scoring (0 disables)")
+    train.add_argument("--depth-mode", choices=("off", "dataset", "mesh"), default="off",
+                       help="Use existing dataset depths or build mesh depth for this run")
+    train.add_argument("--depth-weight", type=float, default=0.05,
+                       help="Metric depth loss weight when depth is enabled (default: 0.05)")
+    train.add_argument("--trainer", help="LichtFeld Studio program "
+                                         "(default: $SPLATRIG_LICHTFELD, then PATH)")
+    train.add_argument("--keep-project", action="store_true",
+                       help="Keep the trainer's project file, about as large as the scene")
+    evaluate = commands.add_parser(
+        "evaluate", help="Score a trained scene against its dataset's photos and write "
+                         "the report into the scene's folder")
+    evaluate.add_argument("scene", type=Path, help="A scene folder from train (holds splat.ply)")
+    evaluate.add_argument("--dataset", type=Path,
+                          help="The dataset it was trained from (default: the dataset/ "
+                          "beside the scene, else the one its train.json names)")
+    evaluate.add_argument("--every", type=int, default=1,
+                          help="Score every Nth photo (default: 1, every photo)")
+    evaluate.add_argument("--worst", type=int, default=12,
+                          help="How many of the lowest photos to picture beside their "
+                          "renders; 0 for no pictures")
+    evaluate.add_argument("--replace", action="store_true",
+                          help="Replace the scene's earlier evaluation")
+    evaluate.add_argument("--trainer", help="LichtFeld Studio program "
+                                            "(default: $SPLATRIG_LICHTFELD, then PATH)")
+    surface = commands.add_parser("build-surface", help="Build a mesh from a timed LiDAR session")
+    surface.add_argument("session", type=Path, help="Session folder with points.bin and rig poses")
+    surface.add_argument("--output", type=Path, required=True, help="New mesh folder")
+    surface.add_argument("--voxel", type=float, default=0.03, help="Base voxel size in metres")
+    surface.add_argument("--poisson-depth", type=int, default=0, choices=[0, *range(5, 13)])
+    surface.add_argument("--optimize", action="store_true",
+                         help="Refit the surface and verify openings against timed LiDAR rays")
     depth = commands.add_parser(
         "add-depth", help="Copy a dataset into a new folder with LiDAR depth maps in depths/")
     depth.add_argument("dataset", type=Path, help="A dataset/ folder from process-capture")
     depth.add_argument("--output", type=Path, required=True, help="New dataset folder")
+    depth.add_argument("--session", type=Path,
+                       help="Matching timed session for mesh depth outside a processed scan")
+    for command, group in ((process, depths), (depth, depth)):
+        group.add_argument("--mesh-depth", action="store_true",
+                           help="Ray cast a Poisson surface and reject unsupported depths")
+        command.add_argument("--poisson-depth", type=int, default=0, choices=[0, *range(5, 13)],
+                             help="Octree depth for --mesh-depth (default: 0, automatic)")
+    alignment = commands.add_parser("check-alignment",
+                                    help="Measure reprojection error on independent landmarks")
+    alignment.add_argument("dataset", type=Path)
+    alignment.add_argument("landmarks", type=Path,
+                           help="CSV containing image,x_m,y_m,z_m,u_px,v_px")
+    alignment.add_argument("--output", type=Path, required=True, help="New results folder")
     gyro = commands.add_parser(
         "calibrate-gyro", help="MAX2-to-LiDAR rotation and clock offset from a rotation capture")
     gyro.add_argument("capture", type=Path)
@@ -271,7 +354,8 @@ def main(argv=None):
                                      max_blur_px=args.max_blur,
                                      min_range_m=args.min_range, masks=not args.no_masks,
                                      colors=not args.no_colors, refine=not args.no_refine,
-                                     depth=args.depth,
+                                     depth=args.depth, mesh_depth=args.mesh_depth,
+                                     poisson_depth=args.poisson_depth,
                                      voxel_m=args.voxel,
                                      rig_radius_m=args.rig_radius,
                                      person_python=args.person_python,
@@ -282,9 +366,38 @@ def main(argv=None):
             from .refine import refine_dataset
             report = refine_dataset(args.dataset, args.output, progress=lambda name: print(
                 f"[{name}]", file=sys.stderr, flush=True))
+        elif args.command == "train":
+            from .train import train_dataset
+            report = train_dataset(
+                args.dataset, args.output, trainer=args.trainer,
+                options={"iterations": args.iterations, "steps_scaler": args.steps_scaler,
+                         "sh_degree": args.sh_degree, "max_cap": args.max_cap,
+                         "resize": args.resize, "max_width": args.max_width,
+                         "centralize": args.centralize, "export": args.export,
+                         "appearance": args.appearance, "mip": args.mip,
+                         "cpu_cache": not args.no_cpu_cache, "mask_mode": args.mask_mode,
+                         "calibration_correction": not args.no_calibration_correction,
+                         "score_every": args.score_every, "holdout_every": args.holdout_every,
+                         "depth_mode": args.depth_mode, "depth_weight": args.depth_weight},
+                keep_project=args.keep_project,
+                progress=lambda name: print(f"[{name}]", file=sys.stderr, flush=True))
+        elif args.command == "evaluate":
+            from .evaluate import evaluate_scene
+            report = evaluate_scene(
+                args.scene, dataset=args.dataset, trainer=args.trainer, every=args.every,
+                worst=args.worst, replace=args.replace,
+                progress=lambda name: print(f"[{name}]", file=sys.stderr, flush=True))
+        elif args.command == "build-surface":
+            from .depthmaps import build_surface
+            report = build_surface(args.session, args.output, voxel=args.voxel,
+                                   poisson_depth=args.poisson_depth, optimize=args.optimize)
         elif args.command == "add-depth":
             from .depthmaps import add_depth
-            report = add_depth(args.dataset, args.output)
+            report = add_depth(args.dataset, args.output, mesh=args.mesh_depth, session=args.session,
+                               poisson_depth=args.poisson_depth)
+        elif args.command == "check-alignment":
+            from .alignment import check_alignment
+            report = check_alignment(args.dataset, args.landmarks, args.output)
         elif args.command == "calibrate-gyro":
             from .gopro import detect_camera
             from .pipeline import calibrate_capture

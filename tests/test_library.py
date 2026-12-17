@@ -148,6 +148,19 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.library.purge(), ["capture-c"])
         self.assertFalse((self.captures / ".deleted" / "capture-c").exists())
 
+    def test_cleanup_does_not_follow_a_linked_output_folder(self):
+        record(self.captures, "capture-a", datetime(2026, 11, 16, 14, 0))
+        dataset(self.root, "unrelated")
+        target = self.root / "unrelated"
+        (target / "splat").mkdir()
+        (target / "splat/splat.ply").touch()
+        (self.root / "capture-a").symlink_to(target, target_is_directory=True)
+        self.assertIsNone(self.library.splat("capture-a"))
+        self.assertEqual(self.library.delete_splat("capture-a"), 0)
+        self.assertEqual(self.library.delete_dataset("capture-a"), 0)
+        self.assertTrue((target / "splat/splat.ply").exists())
+        self.assertTrue((target / "dataset").is_dir())
+
     def test_delete_dataset_keeps_the_recording_and_calibration(self):
         record(self.captures, "capture-a", datetime(2026, 11, 16, 14, 0))
         dataset(self.root, "capture-a")

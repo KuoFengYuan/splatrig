@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: MIT
-"""Calibration and dataset jobs started from the live console.
+"""Calibration, dataset and training jobs started from the live console.
 
-One job runs at a time in a background thread. Results go to an output root
-(default ~/splatrig-runs) that is separate from the captures: captures are never
-modified, and every job writes a new folder that the pipeline publishes only on
-success. The console remembers the newest calibration and camera offset in
-<root>/console.json, so a restarted console shows the camera pose again.
+One job runs at a time in a background thread. Results go to the project's runs/
+folder by default. Captures stay separate and unchanged. The pipeline publishes
+each job's new folder only on success. The console remembers the newest calibration,
+camera offset and training settings in <root>/console.json, so a restarted
+console shows the camera pose again.
+
+A training job takes the newest dataset of a capture and writes the scene into
+that dataset's folder, as <capture>/splat, with an external trainer (see train.py),
+then scores the scene against its photos (see evaluate.py).
+It may wait in line behind the dataset job of the same capture; the dataset is
+looked up when the training starts.
 
 A capture from another recorder (see sources.py) is made into a dataset by its
 source, with the calibration that came with it; the console's own calibration and
@@ -22,13 +28,17 @@ import threading
 import time
 
 from .keyframes import quality_notes
+from .library import dataset_folders
+from .paths import default_output_root
 from .sources import find
+from .train import train_options
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SETTINGS = "console.json"
 STAGES = {"calibrate": ["video", "fit"],
           "dataset": ["lidar", "slam", "video", "frames", "assembly", "views", "masks", "colors",
-                      "export", "people", "refine"]}
+                      "export", "people", "refine"],
+          "train": ["load", "train", "save", "score"]}
 MAX_OFFSET_M = 2.0
 
 
@@ -60,6 +70,26 @@ def default_process(capture, output, *, calibration, camera_offset, gopro_host=N
                            progress=progress)
 
 
+def default_train(dataset, output, *, options=None, progress=None, detail=None):
+    from .train import train_dataset
+    return train_dataset(dataset, output, options=options, progress=progress, detail=detail)
+
+
+def default_trainer():
+    from .train import trainer_program
+    return trainer_program()
+
+
+def train_result(report: dict) -> dict:
+    """The facts the console shows about a finished training."""
+    from .evaluate import headline
+    return {"splat": report.get("splat"), "iterations": report.get("iterations"),
+            "evaluation": headline(report.get("evaluation")),
+            "gaussians": report.get("gaussians"), "seconds": report.get("seconds"),
+            "bytes": report.get("splat_bytes"), "masks": report.get("masks"),
+            "images": report.get("images"), "options": report.get("options")}
+
+
 def dataset_result(report: dict) -> dict:
     """The facts the console shows about a finished dataset."""
     steps = report.get("steps", {})
@@ -81,36 +111,52 @@ def dataset_result(report: dict) -> dict:
 class Processor:
     def __init__(self, captures: Path, root: Path, gopro_host: str | None = None,
                  calibrate=default_calibrate, process=default_process, on_mount=None,
-                 on_finish=None, sources=()):
+                 on_finish=None, sources=(), train=default_train, trainer=default_trainer):
         self.captures, self.root = captures, root
         self.sources = list(sources)
         self.gopro_host = gopro_host
         self.calibrate, self.process = calibrate, process
+        self.train, self.trainer = train, trainer  # trainer() -> the program, or None
         self.on_mount = on_mount  # called with (calibration path, offset) after a change
         self.on_finish = on_finish  # called with each finished job
         self.queue = []  # waiting jobs: {"kind", "capture", "offset", "calibration"}
         self.lock = threading.Lock()
         self.job = None
         self.thread = None
+        self.training = train_options()  # the settings of the last training started
         self.settings = self.load_settings()
 
     # ---------- settings ----------
     def load_settings(self) -> dict:
         settings = {"calibration": None, "camera_offset": [0.0, 0.0, 0.0]}
+        path = self.root / SETTINGS
+        # Keep the same rig settings when switching the default output location.
+        # Custom capture collections and output roots have their own settings.
+        if not path.exists() and self.captures == Path.home() / "captures" and \
+                self.root == default_output_root():
+            path = Path.home() / "splatrig-runs" / SETTINGS
         try:
-            stored = json.loads((self.root / SETTINGS).read_text(encoding="utf-8"))
+            stored = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return settings
+        try:
             settings["camera_offset"] = list(camera_offset(stored.get("camera_offset")))
             if stored.get("calibration") and Path(stored["calibration"]).is_file():
                 settings["calibration"] = stored["calibration"]
-        except (OSError, ValueError, AttributeError):
+        except (OSError, TypeError, ValueError, AttributeError):
             pass  # no or unreadable settings: start without a calibration
+        try:
+            self.training = train_options(stored.get("training"))
+        except (OSError, ValueError, AttributeError):
+            pass  # the defaults
         return settings
 
     def save_settings(self):
         self.root.mkdir(parents=True, exist_ok=True)
         path = self.root / SETTINGS
         temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.settings, indent=2) + "\n", encoding="utf-8")
+        temporary.write_text(json.dumps({**self.settings, "training": self.training},
+                                        indent=2) + "\n", encoding="utf-8")
         temporary.replace(path)
 
     def calibration(self) -> Path | None:
@@ -205,15 +251,38 @@ class Processor:
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         return {"job": job, "queue": queue, "calibration": calibration,
-                "camera_offset": self.settings["camera_offset"], "output_root": str(self.root)}
+                "camera_offset": self.settings["camera_offset"], "output_root": str(self.root),
+                "trainer": self.trainer(), "training": dict(self.training)}
 
-    def start(self, kind: str, name, offset=None) -> dict:
+    def dataset(self, name: str) -> Path | None:
+        """The newest dataset made from a capture."""
+        runs = dataset_folders(self.root, name)
+        return runs[-1] / "dataset" if runs else None
+
+    def start(self, kind: str, name, offset=None, options=None) -> dict:
         if kind not in STAGES:
             raise ValueError("Unknown job")
         capture = self.capture(name)
         offset = camera_offset(offset if offset is not None else self.settings["camera_offset"])
-        source = self.source(capture)
+        source = self.source(capture) if kind != "train" else None
         calibration = self.source_calibration(source, capture, kind) if source else None
+        if kind == "train":
+            if not self.trainer():
+                raise ValueError("3DGS training is off: LichtFeld Studio was not found "
+                                 "(set SPLATRIG_LICHTFELD)")
+            with self.lock:
+                coming = [q for q in self.queue if q["capture"] == name and
+                          q["kind"] == "dataset"]
+                if self.job and self.job["finished_ns"] is None and \
+                        self.job["capture"] == name and self.job["kind"] == "dataset":
+                    coming.append(self.job)
+            if self.dataset(name) is None and not coming:
+                raise ValueError("Make the 3DGS dataset first; training starts from it")
+            options = train_options(options if options is not None else self.training)
+            self.training = options
+            self.save_settings()
+        else:
+            options = None
         if kind == "dataset" and source is None and self.calibration() is None:
             raise ValueError("No calibration yet: record a rotation of the fixed rig, "
                              "then press Use as calibration")
@@ -223,21 +292,28 @@ class Processor:
                         (self.job["capture"] == name and self.job["kind"] == kind):
                     raise ValueError(f"{name} is already waiting for this job")
                 self.queue.append({"kind": kind, "capture": name, "offset": offset,
-                                   "calibration": calibration})
+                                   "calibration": calibration, "options": options})
                 return self._status()
-            self._begin(kind, capture, name, offset, calibration)
+            self._begin(kind, capture, name, offset, calibration, options)
         return self.status()
 
-    def _begin(self, kind, capture: Path, name: str, offset, calibration=None):
+    def _begin(self, kind, capture: Path, name: str, offset, calibration=None, options=None):
         """Start a job now (lock held). calibration is set for a source capture."""
         source = self.source(capture) if calibration else None
-        output = unique_folder(self.root, f"calibration-{name}" if kind == "calibrate"
-                               else name)
+        if kind == "train":  # beside the dataset it is trained from
+            runs = dataset_folders(self.root, name)
+            output = unique_folder(runs[-1] if runs else self.root / name, "splat")
+        else:
+            output = unique_folder(self.root, f"calibration-{name}" if kind == "calibrate"
+                                   else name)
         self.job = {"kind": kind, "capture": name, "output": str(output),
                     "stages": list(getattr(source, "STAGES", STAGES[kind])), "stage": None,
+                    "progress": None, "options": options,
                     "started_ns": time.time_ns(), "finished_ns": None,
                     "error": None, "result": None,
                     "source": source.LABEL if source else None, "calibration": calibration}
+        if kind == "train" and options["depth_mode"] == "mesh":
+            self.job["stages"].insert(0, "depth")
         job = self.job
         self.root.mkdir(parents=True, exist_ok=True)
         self.thread = threading.Thread(target=self._run,
@@ -253,10 +329,22 @@ class Processor:
     def _run(self, job, capture: Path, output: Path, offset, source=None):
         def progress(stage):
             with self.lock:
+                if job["stage"] == "depth" and stage != "depth":
+                    job["progress"] = None
                 job["stage"] = stage
+
+        def detail(step, steps):
+            with self.lock:
+                job["progress"] = [step, steps]
         result = error = None
         try:
-            if source is not None:
+            if job["kind"] == "train":
+                dataset = self.dataset(job["capture"])
+                if dataset is None:  # its dataset job failed, or the dataset was deleted
+                    raise ValueError("There is no dataset to train from")
+                result = train_result(self.train(dataset, output, options=job["options"],
+                                                 progress=progress, detail=detail))
+            elif source is not None:
                 report = source.process(capture, output, calibration=Path(job["calibration"]),
                                         gopro_host=self.gopro_host, progress=progress)
                 result = dataset_result(report)
@@ -284,7 +372,7 @@ class Processor:
                                       gopro_host=self.gopro_host, progress=progress)
                 result = dataset_result(report)
                 self.settings["camera_offset"] = list(offset)
-            if source is None:
+            if source is None and job["kind"] != "train":
                 self.save_settings()
                 if self.on_mount:
                     self.on_mount(self.calibration(), tuple(self.settings["camera_offset"]))
@@ -306,7 +394,7 @@ class Processor:
                 except ValueError:  # deleted while waiting
                     continue
                 self._begin(item["kind"], capture, item["capture"], item["offset"],
-                            item.get("calibration"))
+                            item.get("calibration"), item.get("options"))
                 break
 
     def interrupted(self) -> str | None:

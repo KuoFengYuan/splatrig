@@ -25,6 +25,7 @@ from .gopro import GoPro, PreviewDecoder
 from .livox import assess_clock
 from .liveslam import GLIM_POINTS_TOPIC, GlimProcess, SlamState, cloud_bytes
 from .library import Library
+from .paths import default_output_root
 from .processing import Processor
 from .scanguide import ScanGuide
 from .sources import Imports, load as load_sources
@@ -479,6 +480,19 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                     cache = library.meta_dir / "thumbs" / dataset.parent.name
                     self.send(200, preview.thumbnail(dataset, first, cache, width=480,
                                                      masked=False), "image/jpeg")
+                elif len(parts) >= 3 and parts[1] == "evaluation":
+                    from .evaluate import report_file
+                    splat = library.splat(parts[0])
+                    if not splat:
+                        raise ValueError("This scan has no trained scene")
+                    from urllib.parse import unquote
+                    found = report_file(Path(splat["path"]).parent,
+                                        unquote("/".join(parts[2:])))
+                    kinds = {".html": "text/html; charset=utf-8", ".json": "application/json",
+                             ".csv": "text/csv; charset=utf-8", ".png": "image/png",
+                             ".log": "text/plain; charset=utf-8"}
+                    self.send(200, found.read_bytes(),
+                              kinds.get(found.suffix, "application/octet-stream"))
                 elif len(parts) >= 2 and parts[1] in ("points", "cameras", "thumb"):
                     from . import preview
                     entry = library.entry(parts[0], **context())
@@ -515,6 +529,18 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                 if data.get("id") in protected():
                     raise ValueError("This scan is in use and its dataset cannot be deleted now")
                 return {"removed": library.delete_dataset(data.get("id"))}
+            if path == "/api/scans/delete-splat":
+                if data.get("id") in protected():
+                    raise ValueError("This scan is in use and its 3DGS scene cannot be "
+                                     "deleted now")
+                return {"removed": library.delete_splat(data.get("id"))}
+            if path == "/api/scans/view-splat":
+                from .train import open_viewer
+                library.capture(data.get("id"))
+                splat = library.splat(data.get("id"))
+                if not splat:
+                    raise ValueError("This scan has no trained scene")
+                return open_viewer(Path(splat["path"]))
             if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
                 raise ValueError("Expected a list of scan ids")
             if path == "/api/scans/delete":
@@ -571,14 +597,16 @@ def make_handler(lidar: LidarState, camera: Camera, recorder: Recorder,
                 except ValueError as error:
                     self.send_json(409, {"error": str(error)})
                 return
-            jobs = {"/api/process/calibrate": "calibrate", "/api/process/dataset": "dataset"}
+            jobs = {"/api/process/calibrate": "calibrate", "/api/process/dataset": "dataset",
+                    "/api/process/train": "train"}
             if self.route() in jobs and processor is not None:
                 try:
                     data = self.body()
                     if recorder.process:
                         raise ValueError("Stop recording before processing")
                     self.send_json(200, processor.start(jobs[self.route()], data.get("capture"),
-                                                        data.get("camera_offset")))
+                                                        data.get("camera_offset"),
+                                                        data.get("options")))
                 except (ValueError, OSError) as error:
                     self.send_json(409, {"error": str(error)})
                 return
@@ -752,7 +780,7 @@ def serve(port: int, captures: Path, gopro_host: str | None, lidar_topic: str,
     recorder = Recorder(captures, camera, (lidar_topic, imu_topic))
     # A calibration or offset given on the command line becomes the console's current
     # one; otherwise the one remembered from the last calibration or dataset is used.
-    root = output_root or Path.home() / "splatrig-runs"
+    root = output_root or default_output_root()
     try:
         sources = load_sources()
     except ValueError as error:  # the console still works for its own captures
@@ -802,7 +830,7 @@ def serve(port: int, captures: Path, gopro_host: str | None, lidar_topic: str,
           flush=True)
     if calibration:
         print(f"Calibration: {calibration} (camera offset {camera_offset} m)", flush=True)
-    print(f"Datasets and calibrations go to {processor.root}", flush=True)
+    print(f"Console results and settings go to {processor.root}", flush=True)
     for source in sources:
         print(f"Also listing {source.LABEL} scans ({source.__name__})", flush=True)
     print("Press Ctrl+C here to stop.", flush=True)

@@ -115,6 +115,12 @@ body.alarm #stage::after { content: ""; position: absolute; inset: 0; border: 5p
 details { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
 details label { display: inline-flex; align-items: center; gap: 4px; margin: 8px 10px 0 0; color: var(--text); }
 details input { width: 80px; padding: 6px; border-radius: 8px; border: 1px solid var(--line); background: #000; color: var(--text); font: inherit; }
+details.settings label { display: grid; grid-template-columns: minmax(0, 1fr) 170px; align-items: center; gap: 10px; margin: 8px 0 0; }
+details.settings label small { display: block; color: var(--muted); font-size: 12px; }
+details.settings input, details.settings select { width: 100%; box-sizing: border-box; padding: 6px; border-radius: 8px; border: 1px solid var(--line); background: #000; color: var(--text); font: inherit; }
+details.settings input:disabled { opacity: .45; }
+details.settings input[type=checkbox] { width: 20px; height: 20px; justify-self: start; accent-color: var(--accent); }
+details.settings summary { color: var(--text); font-weight: 600; }
 .steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; font-size: 13px; }
 .steps li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; color: var(--muted); }
 .steps li::before { content: ""; flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--muted); }
@@ -818,7 +824,11 @@ const STAGE = {lidar: "Read LiDAR", slam: "SLAM (GLIM)", video: "MAX2 video", fr
   views: "Cut views", masks: "LiDAR operator estimate", colors: "Colour points", export: "Export COLMAP",
 
   people: "Rig and person masks", refine: "Refine poses from the photos (COLMAP)", download: "Copy MAX2 video",
-  fit: "Fit gyroscopes and accelerometers"};
+  fit: "Fit gyroscopes and accelerometers", depth: "Build the LiDAR mesh and check depth", load: "Load the dataset", train: "Train", save: "Save the scene", score: "Score the scene against its photos"};
+function splatCount(n) { return n < 100000 ? n.toLocaleString() : (n / 1e6).toFixed(1) + "M"; }
+function scoreLine(E) { return `Scored against ${E.photos.toLocaleString()} photos: PSNR ${E.psnr.toFixed(2)} dB, SSIM ${E.ssim.toFixed(3)}, LPIPS ${E.lpips.toFixed(3)}` +
+  (E.trained_on ? ". Scores measure fit to the training photos." : ". All views at these positions were held out of 3DGS training."); }
+function openScores(id) { window.open(`/api/scans/${encodeURIComponent(id)}/evaluation/index.html`, "_blank", "noopener"); }
 function openSheet(mode) { sheetMode = mode; $("sheet").hidden = false; $("t-captures").setAttribute("aria-pressed", String(mode === "library" || mode === "deleted"));
   renderSheet().then(() => { const first = $("sheet").querySelector(".primary, .list button, .close"); if (first) first.focus(); }); }
 function closeSheet() { sheetMode = null; $("sheet").hidden = true; $("t-captures").setAttribute("aria-pressed", "false"); canvas.focus(); }
@@ -837,13 +847,75 @@ function offsetInputs(P) {
     "Not measured yet: calibrate, or enter where the MAX2 lens sits relative to the LiDAR."}));
   return d;
 }
+// Training settings: the trainer's own options, in groups that start open. Edits are kept while the sheet is
+// redrawn, and sent with Train.
+let trainEdits = null;
+const TRAIN_USUAL = {iterations: 15000, steps_scaler: null, sh_degree: 3, max_cap: 5000000, resize: "auto", max_width: 3840,
+  centralize: "off", export: "ply", appearance: "exposure", mip: false, cpu_cache: true, mask_mode: "ignore", calibration_correction: true, score_every: 1, holdout_every: 0, depth_mode: "off", depth_weight: 0.05};
+const TRAIN_GROUPS = [
+  ["Training settings", [
+    ["iterations", "Steps", "Training steps; more takes longer", "number", {min: 100, max: 200000, step: 500}],
+    ["steps_scaler", "Step scale", "Blank: use Steps. Scales the trainer's whole 30,000-step schedule; 0.5 gives 15,000", "number", {min: 0.01, max: 10, step: 0.05, placeholder: "not used"}],
+    ["sh_degree", "Colour detail (SH degree)", "How much colour changes with viewing direction", [[0, "0"], [1, "1"], [2, "2"], [3, "3"]]],
+    ["max_cap", "Most splats", "Fewer makes a smaller scene and trains faster", "number", {min: 10000, max: 50000000, step: 100000}],
+    ["resize", "Image size", "Train on smaller images", [["auto", "auto"], ["1", "full"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"]]],
+    ["max_width", "Widest image, px", "0: no limit", "number", {min: 0, max: 16384, step: 64}],
+    ["centralize", "Origin", "As scanned keeps the scene in the scan's coordinates", [["off", "as scanned"], ["by_cameras", "centre of the cameras"], ["by_pointcloud", "centre of the points"]]],
+    ["export", "File format", "sog and spz are compressed, about a tenth of ply", [["ply", "ply"], ["sog", "sog"], ["spz", "spz"]]]]],
+  ["Appearance and exposure", [
+    ["appearance", "Exposure correction", "Absorbs brightness and colour differences between photos", [["exposure", "exposure + local grid"], ["ppisp", "per camera (PPISP)"], ["bilateral", "local grid only"], ["none", "none"]]],
+    ["mip", "Mip filter", "Anti-aliasing for scenes viewed from mixed distances", "check"]]],
+  ["Images and dataset", [
+    ["depth_mode", "LiDAR depth", "Mesh builds a surface and filters uncertain depths. Dataset uses existing depths/ files. Both increase training cost.", [["off", "off"], ["mesh", "build mesh"], ["dataset", "use dataset"]]],
+    ["depth_weight", "Depth weight", "Strength of metric depth supervision when LiDAR depth is enabled", "number", {min: 0.001, max: 100, step: "any"}],
+    ["mask_mode", "Masks", "ignore leaves people and the rig out; none trains everything", [["ignore", "ignore"], ["none", "none"], ["segment", "segment"], ["segment_and_ignore", "segment and ignore"], ["alpha_consistent", "alpha consistent"]]],
+    ["calibration_correction", "Calibration correction", "A small warp per photo for what the poses and timing missed", "check"],
+    ["cpu_cache", "Keep images in memory", "Faster; turn off when memory is short", "check"]]],
+  ["Scoring", [
+    ["holdout_every", "Hold out every Nth position", "0 trains on all photos. Set 5 to reserve every fifth position with all its views for scoring. Keep Origin as scanned.", "number", {min: 0, max: 1000, step: 1}],
+    ["score_every", "Score every Nth photo", "Score only held-out photos when positions are reserved. Use 1 for all eligible photos or 0 to skip scoring.", "number", {min: 0, max: 1000, step: 1}]]]];
+const TRAIN_FIELDS = TRAIN_GROUPS.flatMap(([, fields]) => fields);
+function trainingValues(P) { return trainEdits || {...TRAIN_USUAL, ...P.training, iterations: P.training.iterations ?? 15000}; }
+const trainClosed = new Set(); // groups the operator folded
+function trainingInputs(P) {
+  const values = trainingValues(P), scaled = values.steps_scaler != null && values.steps_scaler !== "";
+  const box = el("div", {id: "training"});
+  for (const [title, fields] of TRAIN_GROUPS) {
+    const d = el("details", {className: "settings", open: !trainClosed.has(title)}, el("summary", {textContent: title}));
+    d.addEventListener("toggle", () => { if (d.open) trainClosed.delete(title); else trainClosed.add(title); });
+    for (const [key, label, hint, kind, attrs] of fields) {
+      const input = kind === "check" ? el("input", {type: "checkbox", id: "tr-" + key, checked: !!values[key]})
+        : Array.isArray(kind) ? el("select", {id: "tr-" + key}, ...kind.map(([v, text]) => el("option", {value: String(v), textContent: text, selected: String(values[key]) === String(v)})))
+        : el("input", {type: "number", id: "tr-" + key, value: values[key] == null ? "" : String(values[key]), ...attrs});
+      if (key === "iterations") input.disabled = scaled;
+      input.addEventListener("change", () => { trainEdits = readTraining(P, true); if (key === "steps_scaler") $("tr-iterations").disabled = trainEdits.steps_scaler != null; });
+      d.append(el("label", {}, el("span", {}, label, el("small", {textContent: hint})), input));
+    }
+    box.append(d);
+  }
+  const reset = el("button", {type: "button", className: "row-link", textContent: "Back to the usual settings"});
+  reset.addEventListener("click", () => { trainEdits = {...TRAIN_USUAL}; renderSheet(); });
+  box.append(reset);
+  return box;
+}
+function readTraining(P, fromInputs) { // the settings to send; from the inputs when they are on the page
+  if (!fromInputs && !$("tr-iterations")) return trainingValues(P);
+  const number = (id) => { const text = $(id).value.trim(); return text === "" ? null : Number(text); };
+  const out = {};
+  for (const [key, , , kind] of TRAIN_FIELDS)
+    out[key] = kind === "check" ? $("tr-" + key).checked : kind === "number" ? number("tr-" + key)
+      : typeof TRAIN_USUAL[key] === "number" ? Number($("tr-" + key).value) : $("tr-" + key).value;
+  if (out.steps_scaler != null) out.iterations = null;
+  return out;
+}
 function readOffset(P) { return offsetEdited ? ["X", "Y", "Z"].map((a) => Number($("o" + a).value)) : P.camera_offset; }
 async function startJob(kind) {
   const P = S && S.process; if (!P) return;
   const data = {capture: reviewCapture};
   if (kind === "dataset") { const o = readOffset(P); if (o.some((v) => !Number.isFinite(v))) { showError("Enter the camera offset in meters"); return; }
     data.camera_offset = o; }
-  try { await post(`/api/process/${kind}`, data); offsetEdited = false; showError(); sheetMode = "process"; await status(); renderSheet(); }
+  if (kind === "train") data.options = readTraining(P);
+  try { await post(`/api/process/${kind}`, data); offsetEdited = false; if (kind === "train") trainEdits = null; showError(); sheetMode = "process"; await status(); renderSheet(); }
   catch (e) { showError(e); }
 }
 // ---------- scans: library, Recently Deleted, detail, preview ----------
@@ -1074,6 +1146,11 @@ async function renderReview(body) {
   const notes = [];
   if (s.status === "failed") notes.push(["bad", `The last processing failed: ${s.last_error}`]);
   if (s.status === "processing") notes.push(["", "Processing now; see the progress above the record button."]);
+  const T = s.splat, trainer = P && P.trainer;
+  if (T) notes.push([T.current ? "good" : "warn", `3DGS scene trained: ${T.gaussians ? splatCount(T.gaussians) + " splats, " : ""}${T.iterations ? T.iterations.toLocaleString() + " steps" : "steps unknown"}` +
+    (T.current ? "" : ". The dataset was made again since, so the scene shows the earlier one; train again to update it.")]);
+  if (T && T.evaluation && T.evaluation.psnr != null) notes.push(["", scoreLine(T.evaluation)]);
+  else if (s.dataset && P && !trainer) notes.push(["", "Training is off on this computer: LichtFeld Studio was not found. The dataset can still be trained elsewhere."]);
   if (s.status === "queued") notes.push(["", "Waiting for the job before it to finish."]);
   if (G && G.coverage != null && G.coverage < .6) notes.push(["warn", "Some surfaces were seen from one direction only; scan them from another side before leaving."]);
   if (G && G.skipped) notes.push(["warn", `${G.skipped} stretch${G.skipped > 1 ? "es were" : " was"} too fast for photos`]);
@@ -1096,8 +1173,14 @@ async function renderReview(body) {
   const calibrate = button("Use as calibration", cal ? "secondary" : "primary", () => startJob("calibrate"),
     !video || ["processing", "queued", "recording"].includes(s.status));
   const actions = el("div", {className: "actions"});
+  const waiting = ["processing", "queued", "recording"].includes(s.status);
+  if (s.dataset && P && (trainer || T)) {
+    const train = button(T ? "Train again" : "Train 3DGS scene", T ? "secondary" : "primary", () => startJob("train"), !trainer || waiting);
+    actions.append(T ? el("div", {className: "row"}, button("Open the scene", "primary", () => post("/api/scans/view-splat", {id: s.id}).then(() => showError(), showError)), train) : train);
+    if (T && T.evaluation && T.evaluation.psnr != null) actions.append(button("Quality report", "secondary", () => openScores(s.id)));
+  }
   if (s.dataset) {
-    actions.append(button("Preview dataset", "primary", () => startPreview(s)));
+    actions.append(button("Preview dataset", T || (P && trainer) ? "secondary" : "primary", () => startPreview(s)));
     const copy = navigator.clipboard ? button("Copy dataset path", "secondary", () => navigator.clipboard.writeText(s.dataset).then(() => showError(), showError)) : null;
     actions.append(el("div", {className: "row"}, make, copy || (own ? calibrate : null)));
   } else actions.append(...(!own ? [make] : cal ? [make, calibrate] : [calibrate, make]));
@@ -1105,12 +1188,16 @@ async function renderReview(body) {
   const remove = [];
   if (s.dataset) remove.push(button("Delete dataset", "danger", () => { if (confirm("Delete the dataset? The recording stays and can be processed again."))
     post("/api/scans/delete-dataset", {id: s.id}).then(renderSheet, showError); }));
+  if (T) remove.push(button("Delete 3DGS scene", "danger", () => { if (confirm("Delete the trained scene? The dataset stays and can be trained again."))
+    post("/api/scans/delete-splat", {id: s.id}).then(renderSheet, showError); }));
   remove.push(button("Delete scan", "danger", () => { if (confirm(`Move "${s.name}" to Recently Deleted? It can be recovered for 30 days.`))
     post("/api/scans/delete", {ids: [s.id]}).then(() => openSheet("library"), showError); }));
   actions.append(el("div", {className: remove.length > 1 ? "row" : ""}, ...remove));
   out.push(actions);
   if (s.dataset) out.push(el("p", {className: "path", textContent: s.dataset}));
+  if (T) out.push(el("p", {className: "path", textContent: T.path}));
   if (busy && job.capture !== s.id) out.push(el("p", {className: "sub", textContent: `Another job is running (${job.capture}); new jobs wait in line.`}));
+  if (s.dataset && P && trainer && P.training) out.push(trainingInputs(P));
   if (P && own) out.push(offsetInputs(P));
   body.replaceChildren(...out);
 }
@@ -1231,14 +1318,23 @@ async function renderSheet() {
   if (mode === "process" && job) {
     const running = !job.finished_ns, at = job.stages.indexOf(job.stage);
     const secs = Math.round(((job.finished_ns || Date.now() * 1e6) - job.started_ns) / 1e9);
-    $("sheet-title").textContent = running ? (job.kind === "calibrate" ? "Calibrating" : "Making the 3DGS dataset")
-      : job.error ? "Processing failed" : job.kind === "calibrate" ? "Calibration saved" : "Dataset ready";
-    const done = !running && !job.error ? job.stages.length : Math.max(0, at);
+    const training = job.kind === "train";
+    $("sheet-title").textContent = running ? (job.kind === "calibrate" ? "Calibrating" : training ? "Training the 3DGS scene" : "Making the 3DGS dataset")
+      : job.error ? (training ? "Training failed" : "Processing failed") : job.kind === "calibrate" ? "Calibration saved" : training ? "3DGS scene ready" : "Dataset ready";
+    const step = training && job.progress && job.progress[1] ? job.progress : null;
+    const depthShare = job.stages.includes("depth") ? 0.3 : 0;
+    const fraction = step ? step[0] / step[1] : 0;
+    const trainProgress = job.stage === "score" ? 0.96 : job.stage === "save" ? 0.93 :
+      job.stage === "depth" ? depthShare * fraction :
+      depthShare + 0.02 + (job.stage === "train" ? (0.9 - depthShare) * fraction : 0);
+    const done = !running && !job.error ? job.stages.length
+      : training && running ? job.stages.length * trainProgress : Math.max(0, at);
     const bar = el("div", {className: "progress", role: "progressbar", ariaValuemin: "0", ariaValuemax: String(job.stages.length),
-      ariaValuenow: String(done)}, el("div", {style: `width:${Math.round(100 * done / job.stages.length)}%`}));
+      ariaValuenow: String(Math.floor(done))}, el("div", {style: `width:${Math.round(100 * done / job.stages.length)}%`}));
     const steps = el("ol", {className: "steps", ariaLabel: "Processing steps"}, ...job.stages.map((name, i) => el("li", {
       className: !running && !job.error ? "done" : i < at ? "done" : i === at ? (running ? "now" : "failed") : "",
-      textContent: STAGE[name] || name})));
+      textContent: (STAGE[name] || name) + (step && i === at && ["depth", "train"].includes(name)
+        ? ` · ${name === "depth" ? "view" : "step"} ${step[0].toLocaleString()} of ${step[1].toLocaleString()}` : "")})));
     const waiting = P.queue && P.queue.length ? ` · ${P.queue.length} more waiting` : "";
     const out = [el("p", {className: "sub", textContent: `${job.capture} · ${secs} s${waiting}`}), bar, steps];
     const r = job.result;
@@ -1255,6 +1351,13 @@ async function renderSheet() {
         ? `MAX2 lens at ${r.camera_offset_m.map((v) => (v * 100).toFixed(1)).join(", ")} cm from the LiDAR (X, Y, Z)`
         : `Camera offset not measured: ${r.offset_note || "rotate more"}. Enter it before making a dataset.`})));
     }
+    else if (r && training) out.push(el("div", {className: "facts"}, fact(r.gaussians ? splatCount(r.gaussians) : "?", "splats"),
+        fact(r.iterations ? r.iterations.toLocaleString() : "?", "steps"), fact(r.seconds ? fmtClock(r.seconds) : "?", "time"), fact(fmtBytes(r.bytes), "file")),
+      el("ul", {className: "notes"}, el("li", {className: r.masks ? "good" : "warn", textContent: r.masks
+        ? "Trained with the dataset's masks: people and the rig were left out." : "The dataset has no masks, so everything in the photos was trained."}),
+        r.evaluation && r.evaluation.psnr != null ? el("li", {textContent: scoreLine(r.evaluation)})
+          : el("li", {className: r.evaluation ? "warn" : "", textContent: r.evaluation ? `The scene is ready, but scoring it failed: ${r.evaluation.error}` : "Not scored: scoring is turned off in the training settings."})),
+      el("p", {className: "path", textContent: r.splat}));
     else if (r) out.push(el("div", {className: "facts"}, fact(String(r.images), "images"), fact(String(r.keyframes ?? "?"), "photos"),
         fact(r.points ? `${Math.round(r.points / 1000)}k` : "?", "coloured points"), fact(r.masks ? String(r.masks) : "none", "masks")),
       el("ul", {className: "notes"}, ...(r.quality || []).map(([c, x]) => el("li", {className: c, textContent: x})),
@@ -1265,6 +1368,13 @@ async function renderSheet() {
     const actions = el("div", {className: "actions"});
     if (!running && r && r.dataset && navigator.clipboard) { const copy = el("button", {className: "primary", type: "button", textContent: "Copy dataset path"});
       copy.addEventListener("click", () => navigator.clipboard.writeText(r.dataset).then(() => { copy.textContent = "Copied"; }, showError)); actions.append(copy); }
+    if (!running && r && training && r.splat) {
+      const view = el("button", {className: "primary", type: "button", textContent: "Open the scene"});
+      view.addEventListener("click", () => post("/api/scans/view-splat", {id: job.capture}).then(() => showError(), showError)); actions.append(view);
+      if (r.evaluation && r.evaluation.psnr != null) { const scores = el("button", {className: "secondary", type: "button", textContent: "Quality report"});
+        scores.addEventListener("click", () => openScores(job.capture)); actions.append(scores); }
+      if (navigator.clipboard) { const copy = el("button", {className: "secondary", type: "button", textContent: "Copy scene path"});
+        copy.addEventListener("click", () => navigator.clipboard.writeText(r.splat).then(() => { copy.textContent = "Copied"; }, showError)); actions.append(copy); } }
     const retry = !running && job.kind === "calibrate" && (job.error || (r && (r.correlation < 0.99 || r.weak_axis || !r.camera_offset_m)));
     if (retry) { const again = el("button", {className: "primary", type: "button", textContent: "Calibrate again"});
       again.addEventListener("click", () => openSheet("calibrate")); actions.append(again); }

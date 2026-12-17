@@ -16,6 +16,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["PyYAML>=6", "playwright>=1.50"]
+mesh = ["open3d-cpu>=0.19", "numpy>=1.24", "scipy>=1.10", "Pillow>=10"]
 
 [project.scripts]
 splatrig = "splatrig.cli:main"

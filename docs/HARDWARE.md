@@ -316,12 +316,20 @@ tools/splatrig-ros live            # --gopro none for LiDAR only
     - The panel shows the current step and then the result or the error.
     - Jobs are refused while recording, and Record is refused while a job runs.
   - Output:
-    - Results go to `--output-root` (default `~/splatrig-runs`).
-    - The calibration goes in `calibration-<capture>`, the dataset in `<capture>`.
+    - The desktop launcher, `start` and `live` use `runs/` in the SplatRig project.
+      A standalone wheel without a checkout uses `runs/` in the working directory.
+      Pass `--output-root` to choose a different folder.
+    - Existing results stay in place. To open the previous library, run
+      `tools/splatrig-ros start --output-root ~/splatrig-runs`.
+    - The calibration goes in `calibration-<capture>`, the dataset in `<capture>`,
+      and a scene trained from it in the same folder, as `<capture>/splat`.
     - A repeated run gets `-2`, `-3`; nothing is overwritten.
   - Saved settings:
     - The newest calibration and camera offset are kept in
       `<output-root>/console.json`.
+    - With the default recording and output folders, the console reads the previous
+      `~/splatrig-runs/console.json` if `runs/console.json` is missing. It saves
+      changes only in `runs/console.json`.
     - They draw the camera pose in the Map view right away.
     - A restarted console uses them, unless `--calibration` or `--camera-offset` is
       given. A value given that way becomes the saved one.
@@ -466,6 +474,142 @@ calls it (`sources.py`, which also describes what a source provides).
     photo poses refined (0.90 px), in 87 s.
 
   The source that SplatRig Capture will provide is not yet checked.
+
+### Training from the console
+
+With LichtFeld Studio available (`SPLATRIG_LICHTFELD`, or `LichtFeld-Studio` on
+PATH; `doctor` reports it under 3DGS training), a scan that has a dataset shows
+**Train 3DGS scene**. Training is a job in the same queue as calibration and
+datasets (`train.py`, `processing.py`).
+- **What runs:** `LichtFeld-Studio --headless … -d <dataset> -o <work folder>`,
+  with every setting below on the command line, so a run does not depend on the
+  trainer's defaults. LichtFeld Studio is GPL-3.0; SplatRig starts it as a program
+  and contains none of it.
+- **Settings:** shown open under the scan's buttons, in four groups. They are the
+  trainer options and SplatRig controls for depth and scoring.
+
+  | Setting | Trainer option | Usual |
+  |---|---|---|
+  | Steps | `-i` | 15,000 |
+  | Step scale | `--steps-scaler`; scales the whole 30,000-step schedule and replaces Steps | not used |
+  | Colour detail (SH degree) | `--sh-degree` | 3 |
+  | Most splats | `--max-cap` | 5,000,000 |
+  | Image size | `-r` (auto, full, 1/2, 1/4, 1/8) | auto |
+  | Widest image | `--max-width`, 0 for no limit | 3840 |
+  | Origin | `--centralize` | as scanned (`off`) |
+  | File format | `--export` (ply, sog, spz) | ply |
+  | Exposure correction | `--exposure-correction`, `--ppisp`, `--bilateral-grid` or none | exposure with a local grid |
+  | Mip filter | `--enable-mip` | off |
+  | Masks | `--mask-mode`, only when the dataset has `masks/` | ignore |
+  | Calibration correction | `--no-calibration-correction` when off | on |
+  | Keep images in memory | `--no-cpu-cache` when off | on |
+  | LiDAR depth | `--depth-mode` in SplatRig, off, dataset or mesh | off |
+  | Depth weight | `--depth-weight` for metric depth supervision | 0.05 |
+  | Hold out every Nth position | `--holdout-every` in SplatRig, 0 for all views in training | 0 |
+  | Score every Nth photo | none; it sets the scoring after the training, 0 for no scoring | 1 |
+
+  - An origin other than as scanned moves the scene away from the scan's
+    coordinates, so it no longer lines up with the LiDAR points.
+  - A value the trainer would refuse is refused when Train is pressed, with the
+    reason.
+  - The settings of the last training started are kept in
+    `<output-root>/console.json` and offered again, also after a restart.
+  - Colour is 8-bit PNG without EXIF. Normal supervision remains unavailable.
+  - [Mesh depth and whole-position holdouts](DEPTH.md) are optional and can be combined.
+- **Order:** the button also works while the scan's dataset is being made or
+  waiting. The training then waits in line and takes the newest dataset when it
+  starts. Without a dataset, made or coming, it is refused.
+- **Progress:** load, train, save and score, preceded by mesh generation when selected. The training step is read
+  from the end of the trainer's output about once a second and fills the bar. The
+  trainer reports no steps while it scores.
+- **Output:** `<output-root>/<capture>/splat/`, inside the folder of the dataset it
+  was trained from, with
+  - `splat.ply`, the trained scene (`splat.sog` or `splat.spz` in those formats);
+  - `train.json`: the dataset folder and run it came from, the trainer's path and
+    version, the command, the settings, steps, splats, seconds and whether masks
+    were used;
+  - `train.log`, the trainer's output;
+  - `evaluation/`, the scores (see Scoring below), added once the scene is in place.
+
+  The folder appears only when the trainer succeeded. A failed run leaves
+  `<capture>/.splat-failed` with the log, and the error shows the trainer's last
+  lines. The dataset is read only.
+- **Space:** a run is refused when the output root has less free space than
+  1 kB per splat allowed: 5 GB at 5 million. At
+  5 million splats the scene is 1.2 GB and the trainer's project file
+  1.7 GB, with a second copy while it is rewritten. The project file is removed
+  after the export (`train --keep-project`
+  keeps it, to resume in LichtFeld).
+- **Again and deleting:** **Train again** writes `<capture>/splat-2` and keeps the
+  earlier scene; the newest is the one shown. When the dataset was made again
+  after the training, the new dataset is `<capture>-2`, the scene stays in
+  `<capture>`, and the scan says the scene shows the earlier dataset.
+  **Delete 3DGS scene** removes the scenes and keeps the dataset. **Delete
+  dataset** empties the folder of what the dataset job wrote and keeps its
+  `splat` folders (and a `mesh` folder, if you made one there). Deleting the scan
+  moves the whole folder to Recently Deleted.
+- **Open the scene** starts `LichtFeld-Studio -v splat.ply` on the console's
+  computer. It needs a desktop session; otherwise open the path yourself.
+- **Stopping the console** during a training stops the trainer, removes what it
+  had written and publishes nothing; `<capture>/.splat-work` keeps the log.
+- **Scoring:** after the scene is in place it is rendered from the camera of every
+  Nth photo and compared with the photo (`evaluate.py`). SplatRig does not render:
+  `LichtFeld-Studio eval splat.ply -d <dataset> --eval-all` does, with the image
+  size, masks, origin and mip filter of the training, and gives PSNR, SSIM and LPIPS
+  for each photo.
+  - `evaluation/index.html` is the report, opened by **Quality report**: the
+    scores of the set, PSNR along the capture (every photo and the mean of each
+    frame), how the photos are spread, each lens, and the 12 lowest photos and four
+    typical ones (25th, 50th, 75th and 95th percentile) beside their renders.
+    `evaluation.json` has the set's and each lens's scores, `photos.csv` one row per
+    photo, `views/` the pictures and `evaluation.log` the trainer's output.
+  - The pictures come from a second run over those photos alone, so the trainer
+    does not write a picture of every photo (about 8 MB each at 1600 px).
+  - By default the scores measure fit to training photos. With a holdout,
+    only views at reserved positions are scored. The scene is scored as exported.
+    Per-photo exposure models are omitted, so differences in exposure count
+    against the score. Masked pixels stay out of the comparison.
+  - The second PSNR is measured after shifting each render onto its photo.
+    Many factors can contribute to this difference, including pose and timing.
+  - Every Nth photo is counted in name order. When that would always land on the
+    same lenses (every 8th of 8 lenses), the next N that reaches every lens is used.
+  - A scoring that fails leaves the scene as it is, says why in the finished job
+    and keeps the log in `splat/.evaluation-failed`.
+  - `splatrig evaluate <scene folder>` scores a scene that has no evaluation, such
+    as one trained before this step existed (`--every`, `--worst`, `--replace`,
+    `--dataset`, `--trainer`).
+- The same from the command line: `splatrig train <dataset> --output <folder>`,
+  with the settings as options (`--iterations`, `--steps-scaler`, `--sh-degree`,
+  `--max-cap`, `--resize`, `--max-width`, `--centralize`, `--export`,
+  `--appearance`, `--mip`, `--mask-mode`, `--no-calibration-correction`,
+  `--no-cpu-cache`, `--depth-mode`, `--holdout-every`, `--score-every`) and `--trainer`, `--keep-project`.
+- Checked on 2026-12-09 with LichtFeld Studio `db1fa62f2` on an RTX 5070, on a
+  phone scan of 91 positions (728 images, 1600 px):
+  - from the command line with the usual settings: 5,000,000 splats in 386 s, a
+    1.24 GB `splat.ply`; the dataset folder was unchanged afterwards;
+  - from the page with step scale 0.25, 2,000,000 splats, spz and the mip filter:
+    7,500 steps in 173 s, a 33 MB `splat.spz`; the page showed the step while it
+    ran, and the settings were offered again afterwards;
+  - the page was checked at 1280 px and 390 px wide.
+  - Not checked with the real trainer: a training waiting behind a dataset job,
+    and stopping the console during a training. The tests cover both with a
+    stand-in trainer.
+- Scoring checked on 2026-12-10 with the same build and GPU, on a scan of 312
+  positions (2,496 images from 8 lenses, 1600 px) and its 5,000,000-splat scene:
+  - `splatrig evaluate` scored all 2,496 photos in 898 s while another job shared
+    the GPU (the training had taken 380 s): PSNR 29.56 dB, SSIM 0.941, LPIPS 0.250,
+    PSNR after alignment 30.23 dB. `evaluation/` is 118 MB, nearly all of it the 16
+    pictures. The lowest photos face frosted glass partitions.
+  - In a first run the trainer skipped 12 photos when the shared GPU had no memory
+    left for them. Skipped photos are now scored again on their own; that second
+    try ran only with the stand-in trainer.
+  - `splatrig train` with 300 steps and `--score-every 8` trained and then scored
+    278 photos, every 9th so that all 8 lenses were reached, in 76 s.
+  - The report was checked at 1280 px and 390 px wide, light and dark, and the
+    scan's score line, **Quality report** and the Scoring setting in the console
+    at both widths.
+  - Not checked with the real trainer: a training started from the page running
+    through its scoring step. The tests cover it with a stand-in trainer.
 
 ## GLIM bridge
 
@@ -987,8 +1131,8 @@ ambiguous (peaks 0.215 at −25° and 0.208 at −135°) and is not used.
     | `0350159a0`, same images as JPEG | 26.5 |
     | `0350159a0` without the three lines it added in `src/io/pipelined_image_loader.cpp` | 26.6 |
 
-  - Reported upstream as MrNeRF/LichtFeld-Studio#4345. Until it is fixed, use an
-    earlier build or remove those three lines.
+  - Reported upstream as MrNeRF/LichtFeld-Studio#4345 and fixed in `edca66079`
+    (2026-12-03, #4346). Use a build with that commit, or one before `0350159a0`.
   - Builds from 2026-11-19 turn on calibration correction by default, which fits
     a small warp per training image. Renders are scored without that warp, so the
     plain PSNR reads lower:

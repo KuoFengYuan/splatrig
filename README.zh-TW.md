@@ -100,6 +100,17 @@ splatting 用的 COLMAP 資料集。掃描時可在瀏覽器介面看到即時�
    echo 'export SPLATRIG_COLMAP=/path/to/colmap' >> ~/.config/splatrig/env
    ```
 
+8. 選用：要在介面裡訓練，需要以 CUDA 建置的
+   [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio)。它是獨立的 GPL-3.0 程式，
+   SplatRig 只負責啟動它。沒有時，資料集要拿到別處訓練（`doctor` 會提示）：
+
+   ```sh
+   echo 'export SPLATRIG_LICHTFELD=/path/to/LichtFeld-Studio' >> ~/.config/splatrig/env
+   ```
+
+9. 選用的網格深度功能以 CPU 執行。在 `.venv` 以
+   `.venv/bin/python -m pip install -e '.[mesh]'` 安裝[網格套件](docs/DEPTH.zh-TW.md)。
+
 ## 使用
 
 ### 1. 準備設備
@@ -164,26 +175,50 @@ tools/splatrig-ros start    # 啟動 driver、GLIM 與介面
   列出。這些錄影帶著自己的校正，最上方的 **Import new scans** 會從連線的手機複製新錄影（見
   [硬體整合](docs/HARDWARE.zh-TW.md#其他錄製程式的掃描)）。
 
-資料集寫在 `~/splatrig-runs/<錄影名稱>/dataset/`，為 COLMAP 格式：`images/`、
+從桌面或其他目錄啟動，介面都會把結果存到 SplatRig 專案根目錄下的 `runs/`。
+原始錄影保留在 `~/captures/`。要改變輸出位置，可以在 `start` 或 `live` 加上 `--output-root`。
+
+資料集寫在 `runs/<錄影名稱>/dataset/`，為 COLMAP 格式：`images/`、
 `sparse/0/`、有顏色的 `points.ply`，以及遮掉設備與人的 `masks/`。之前的錄影在
 **Captures** 裡。
 
 ### 6. 訓練
 
-任何讀得了 COLMAP 資料夾的訓練器都可以。例如原版
-[3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting)：
+設定好 LichtFeld Studio（安裝的第 8 步）之後，打開那筆掃描，按 **Train 3DGS scene**。資料集
+還在製作時也可以按，訓練會排在後面。
+- **訓練設定**列在按鈕下方，預設展開，分四組：步數、splat 數、影像大小與檔案格式；曝光校正；
+  遮罩與 calibration correction；評分。上次用的設定會再帶出來。
+- 面板會顯示訓練到第幾步。用平常的設定（15,000 步、500 萬個 splat），728 張影像在 RTX 5070
+  上約 6.5 分鐘。
+- 依資料集的遮罩，人和設備不會被訓練進去。
+- 場景寫在資料集自己的資料夾裡：`runs/<錄影名稱>/splat/splat.ply`（或 `.sog`、`.spz`），旁邊有
+  `train.json`（跑了什麼）和 `train.log`。500 萬個 splat 的訓練需要約 5 GB 的可用空間。
+- **Open the scene** 會在這台電腦上用 LichtFeld Studio 開啟場景。
+- 訓練完會拿場景和它的照片比對評分：從每張照片的相機位置渲染場景，再和照片比較（PSNR、SSIM、
+  LPIPS）。**Quality report** 開啟圖表：沿拍攝路徑的 PSNR、照片的分布、各鏡頭，以及分數最低的
+  照片和渲染的對照。檔案在 `splat/evaluation/`。
+  - 預設分數衡量場景與訓練照片的吻合程度。把 **Hold out every Nth position** 設為 5，
+    每五個位置會留出一個位置的所有視角，評分只看留出的照片。
+  - 掃描很大時，每張都評分會比訓練本身還久。設定裡的 **Score every Nth photo** 可以加快；
+    0 是不評分。
+- **LiDAR depth** 預設為 **off**。選 **build mesh** 會重建曲面，並使用篩選後的公制深度。
+  用同一批照片比較兩次訓練的方法見[深度、留出視角與檢查點](docs/DEPTH.zh-TW.md)。
+- 只有 LiDAR 時可執行 `splatrig build-surface runs/scan/session --optimize
+  --output runs/refined`，沿用原始位姿，逐束檢查遮擋與小型開口。詳見
+  [精修獨立網格](docs/DEPTH.zh-TW.md#精修獨立網格)。
+- **Train again** 會產生新的場景並保留舊的；**Delete 3DGS scene** 刪除場景、保留資料集。
 
-```sh
-python train.py -s ~/splatrig-runs/<錄影名稱>/dataset
-```
-
-使用 LichtFeld Studio 時請套用遮罩，設備與人才不會被訓練進去。`0350159a0`（2026-11-30）
-之後的版本，在這類 PNG 資料集上無法收斂（MrNeRF/LichtFeld-Studio#4345）。請用更早的版本
-或套用三行修正，並先用 `--eval` 跑一小段確認（見
+LichtFeld 從 `0350159a0`（2026-11-30）到修正 `edca66079`（2026-12-03，
+MrNeRF/LichtFeld-Studio#4346）之間的版本，在這類 PNG 資料集上無法收斂；請用含修正的版本（見
 [硬體整合](docs/HARDWARE.zh-TW.md#資料集品質步驟)）。
 
+其他能讀取 COLMAP 資料夾的訓練器也可以直接使用資料集。以名為 `scan` 的錄影為例，
+在 SplatRig 專案根目錄執行下列指令即可使用原版
+[3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting) 訓練。
+這個訓練器會忽略遮罩。
+
 ```sh
-LichtFeld-Studio -d ~/splatrig-runs/<錄影名稱>/dataset --mask-mode ignore
+python /path/to/gaussian-splatting/train.py -s runs/scan/dataset
 ```
 
 結束時在終端機按 Ctrl+C，介面、GLIM 與 driver 會一起關閉。
@@ -196,6 +231,7 @@ LichtFeld-Studio -d ~/splatrig-runs/<錄影名稱>/dataset --mask-mode ignore
 tools/splatrig-ros calibrate-gyro ~/captures/<旋轉錄影> --output runs/calibration
 tools/splatrig-ros process-capture ~/captures/<錄影> --output runs/<名稱> \
   --calibration runs/calibration/calibration.json
+tools/splatrig-ros train runs/<名稱>/dataset --output runs/<名稱>/splat
 ```
 
 ### 沒有硬體時
