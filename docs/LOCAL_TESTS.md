@@ -2,9 +2,7 @@
 
 **English** | [繁體中文](LOCAL_TESTS.zh-TW.md)
 
-The entries below combine software fixtures and separate hardware trials
-starting in November 2026. Measurements apply to the listed setup and input.
-For current commands see the [user guide](USAGE.md).
+Each measurement applies to the listed setup. See the [user guide](USAGE.md) for current commands.
 
 ## Standalone mesh and offline checks, 2026-12-17
 
@@ -24,6 +22,9 @@ passed on Python 3.10, 3.12 and 3.14. Optional tests depend on installed package
   and camera image quality were outside that test.
 
 ## Earlier software and device checks
+
+<details>
+<summary>Software, hardware and browser results since November 2026</summary>
 
 The demo generated a virtual room, rendered eight small PINHOLE images, supplied
 a known camera/rig trajectory and synthesized timed LiDAR points. The processing
@@ -69,6 +70,8 @@ Native COLMAP was 4.3.0.dev0, commit 3c1a1b95. Browser checks used headless Goog
 Chrome 151.0.7922.137. Synthetic reprojection checks use independent analytic
 coordinates; the native reader's zero-observation reprojection value is not an
 accuracy measurement.
+
+</details>
 
 ## Mesh depth and held-out positions, 2026-12-16
 

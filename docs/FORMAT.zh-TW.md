@@ -74,7 +74,10 @@ capture/
 
 `splatrig panorama-views` 將全景來源轉成一般的第 1 版掃描，內含固定方向的
 PINHOLE 視角。來源保留一般的中繼資料、時鐘、軌跡與點雲，不含 frames.jsonl，
-並在 `rig.json` 中宣告空的相機清單與 panorama 項目：
+並在 `rig.json` 中宣告空的相機清單與 panorama 項目。
+
+<details>
+<summary>全景格式、鏡頭中心與像素規則</summary>
 
 ```json
 {
@@ -134,6 +137,8 @@ front、back 或 both。沒有這個欄位時，所有視角都在原點。
 此時 `panorama-views.json` 記為 `"pixels_from": "cube faces of the recording"`。
 拼接視差只由上述的鏡頭間距處理，且僅限完全落在單一鏡頭內的視角；
 `panorama-views.json` 的 `not_modeled` 列出該次轉換實際未建模的項目。
+
+</details>
 
 ## 時間
 
@@ -218,6 +223,9 @@ PTP 設定需另外記錄。
 `(kind, receive_ns, payload)`，`kind` 是 `point` 或 `imu`；手機 app 的掃描包就是由它
 自己的 server 工具這樣讀進來的。這條路完全不匯入 ROS。
 
+<details>
+<summary>封包格式、時鐘狀態與遺失處理</summary>
+
 - 點雲 datagram 依驅動發布的方式組成 100 ms 的幀：逐點時間 = datagram 的時間戳 +
   序號 ×（時間間隔 ÷ 點數），座標由 32 位元（公釐）或 16 位元（公分）的直角座標格式
   換算成公尺。球座標的點會被拒絕。IMU 加速度維持 g，和驅動回報的一樣。
@@ -238,34 +246,21 @@ GLIM 的輸入 bag 這時由同樣的幀寫出，這一步仍然需要 ROS 2。
 390 萬個回波，IMU 為 200.0 Hz。用手機自己的里程計位姿擺放這些點，地圖在記錄的時間戳
 上最銳利，往前或往後偏 50 ms 都會多佔三分之一的體素。這項時間比較只使用手機軌跡。
 
+</details>
+
 ## 輸出與限制
 
-`replay` 寫出 `points.ply`、`image-poses.jsonl`、`report.json` 與 `preview.html`。
-`source_image_path` 相對於工作階段目錄。`export` 會複製影像，並在 `sparse/0/` 寫出
-COLMAP 文字和二進位模型。位姿紀錄保留來源路徑，再加上相對於資料集的 `image_path`。
-此紀錄儲存相機轉世界座標的位姿，COLMAP 儲存世界轉相機座標的位姿。世界向上軸保持不變。
+| 輸出 | 格式與規則 |
+| --- | --- |
+| `replay` | `points.ply`、`image-poses.jsonl`、`report.json` 與最多 20,000 個抽樣點的 `preview.html` |
+| `export` | 複製影像，在 `sparse/0/` 寫出 [COLMAP](https://colmap.github.io/format.html) 文字與二進位模型。LiDAR 初始模型的觀測軌跡與 POINTS2D 陣列為空。 |
+| 影像位姿 | JSONL 為相機轉世界座標，COLMAP 為世界轉相機座標。`source_image_path` 相對於工作階段，`image_path` 相對於資料集。 |
+| COLMAP 微調 | `pose_source: colmap_rig_sfm_aligned_to_lidar`。只保留已定位視圖，在 LiDAR 世界座標合併兩組點。`--no-refine` 保留 LiDAR 位姿。 |
+| 顏色與遮罩 | 全景取色，遮罩為原圖尺寸的 8 位元灰階圖。0 忽略、255 使用。可用 `--no-colors`、`--no-masks` 關閉。 |
+| [深度](DEPTH.zh-TW.md) | `--depth` 投影點雲，`--mesh-depth` 投射光線。`depths/` 儲存 16 位元 PNG 相機 Z 深度，單位公釐，0 表示無效。 |
 
-LiDAR 初始模型的點觀測軌跡與影像 POINTS2D 陣列皆為空。執行 bundle adjustment
-還需要特徵對應。報告記錄初始模型類型、暫定和合成資料標記。
-詳見 [COLMAP 格式](https://colmap.github.io/format.html)。
-
-重播把軌跡和影像紀錄載入記憶體，超過佔用體素預算會停止。預覽最多內嵌 20,000 個抽樣點。
-`process-capture` 遇到體素預算例外時會以 0.05 m 再試一次。
-若發現地圖間距改變，請檢查 `process.json` 的 `steps.voxel_fallback`。
-
-`process-capture` 預設從全景圖取色並建立設備與操作者遮罩。`--no-colors` 保留灰色
-LiDAR 點，`--no-masks` 跳過產生遮罩。`masks/<影像檔名>` 為與影像同尺寸的 8 位元灰階圖，
-0 表示忽略，255 表示可用。詳見[資料集品質步驟](HARDWARE.zh-TW.md#資料集品質步驟)。
-
-COLMAP 成功微調後，`sparse/0/` 包含已定位的視圖與合併後的 COLMAP 和 LiDAR 點。
-`image-poses.jsonl` 也會排除未定位的視圖，並記錄 `pose_source: colmap_rig_sfm_aligned_to_lidar`。
-結果仍在 LiDAR 世界座標中。處理時加上 `--no-refine` 可保留 LiDAR 位姿，
-之後可用 `refine-poses` 另建副本進行微調。
-
-`--depth` 把體素地圖以圓盤投影到 z-buffer，`--mesh-depth` 則從相機向重建表面投射光線。
-兩者皆在 `depths/<影像檔名>` 寫出與影像同尺寸的 16 位元 PNG，存放以公釐為單位的相機
-Z 深度，0 表示無效。網格深度還會寫出 `surface.ply` 和 `depth-confidence/` 二值遮罩。
-有效性檢查與公尺換算見[深度指南](DEPTH.zh-TW.md)。
+重播將軌跡與影像紀錄載入記憶體，超過體素預算會停止。`process-capture` 會用 0.05 m 再試一次，
+並記錄 `steps.voxel_fallback`。詳見[資料集品質步驟](HARDWARE.zh-TW.md#資料集品質步驟)。
 
 ## 輸出報告
 
