@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: MIT
 import json
+import os
 from pathlib import Path
 import socket
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import subprocess
 import sys
 
+from splatrig.cli import parser
+from splatrig.paths import default_output_root
 from splatrig.startup import (DRIVER_CONFIG, DRIVER_LAUNCH, Driver, checks, driver_running,
                               format_checks, interface_addresses, livox_addresses, ptp_masters)
 
@@ -40,6 +44,28 @@ def levels(results):
     return {c.name: c.level for c in results}
 
 
+class OutputRootTests(unittest.TestCase):
+    def test_console_defaults_follow_the_checkout_from_another_directory(self):
+        project = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SPLATRIG_REPO=""), \
+                patch.object(Path, "cwd", return_value=Path(tmp)):
+            cli = parser()
+            for command in ("start", "live"):
+                args = cli.parse_args([command])
+                self.assertEqual(args.output_root, project / "runs")
+                self.assertEqual(args.captures, Path.home() / "captures")
+                custom = cli.parse_args([command, "--output-root", tmp])
+                self.assertEqual(custom.output_root, Path(tmp))
+
+    def test_launcher_and_standalone_install(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SPLATRIG_REPO=tmp):
+            self.assertEqual(default_output_root(), Path(tmp).resolve() / "runs")
+            del os.environ["SPLATRIG_REPO"]
+            installed = Path(tmp) / "site-packages/splatrig/paths.py"
+            with patch("splatrig.paths.__file__", str(installed)):
+                self.assertEqual(default_output_root(), Path.cwd() / "runs")
+
+
 class ParseTests(unittest.TestCase):
     def test_addresses_processes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -67,12 +93,13 @@ class CheckTests(unittest.TestCase):
 
     def test_ready_machine(self):
         results = self.run_checks([SUDO, PTP, DRIVER])
-        # Person masks and pose refinement are optional; missing, they only warn.
-        optional = ("Person masks", "Pose refinement")
+        # Person masks, pose refinement and training are optional; missing, they only warn.
+        optional = ("Person masks", "Pose refinement", "3DGS training")
         self.assertTrue(all(c.level == "ok" for c in results if c.name not in optional),
                         format_checks(results))
         self.assertEqual([c.level for c in results if c.name == "Person masks"], ["warn"])
         self.assertEqual(len([c for c in results if c.name == "Pose refinement"]), 1)
+        self.assertEqual(len([c for c in results if c.name == "3DGS training"]), 1)
         found = {c.name: c.detail for c in results}
         self.assertIn("172.24.132.51", found["MAX2"])
         self.assertIn("reused", found["Livox driver process"])
@@ -128,7 +155,6 @@ class DriverTests(unittest.TestCase):
             self.assertFalse(driver.running())
             self.assertFalse(driver.log_path.exists())
             with self.assertRaises(ProcessLookupError):
-                import os
                 os.killpg(group, 0)
 
 

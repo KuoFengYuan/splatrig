@@ -301,5 +301,8 @@ photographs and put into the same world frame. `sparse/0` then starts from the
 COLMAP points plus the LiDAR map. `image-poses.jsonl` records
 `pose_source: colmap_rig_sfm_aligned_to_lidar`, and views COLMAP could not register
 are left out of both. The world frame, units and axes do not change.
-Feature tracks, measured image-quality metrics and trainer execution are future
-milestones.
+
+`--mesh-depth` writes the same camera-Z format plus `surface.ply`, a binary
+`depth-confidence/` mask per view and `depth-report.json`. Refine poses before
+generating depths. The [depth guide](DEPTH.md) describes the validity checks,
+independent landmark CSV and training split.

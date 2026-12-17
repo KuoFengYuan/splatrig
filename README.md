@@ -104,6 +104,18 @@ Run `conda deactivate` before building.
    echo 'export SPLATRIG_COLMAP=/path/to/colmap' >> ~/.config/splatrig/env
    ```
 
+8. Optional, to train in the console:
+   [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio) built with CUDA.
+   It is a separate GPL-3.0 program that SplatRig only starts. Without it, datasets
+   are trained elsewhere (`doctor` says so):
+
+   ```sh
+   echo 'export SPLATRIG_LICHTFELD=/path/to/LichtFeld-Studio' >> ~/.config/splatrig/env
+   ```
+
+9. Optional mesh depth uses the CPU. Install the [mesh extra](docs/DEPTH.md)
+   in `.venv` with `.venv/bin/python -m pip install -e '.[mesh]'`.
+
 ## Usage
 
 ### 1. Prepare the rig
@@ -178,27 +190,62 @@ points, to check that they line up.
   connected phone (see
   [hardware integration](docs/HARDWARE.md#scans-from-other-recorders)).
 
-The dataset is written to `~/splatrig-runs/<capture>/dataset/` in COLMAP layout:
+The console saves results in `runs/` at the root of the SplatRig project, even
+when launched from the desktop or a different directory. Raw recordings stay in
+`~/captures/`. Use `--output-root` with `start` or `live` to choose another folder.
+
+The dataset is written to `runs/<capture>/dataset/` in COLMAP layout:
 `images/`, `sparse/0/`, `points.ply` with colours, and `masks/` for the rig and
 people. Earlier recordings are under **Captures**.
 
 ### 6. Train
 
-Use any trainer that reads COLMAP folders. For example, with the original
-[3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting):
+With LichtFeld Studio set up (step 8 of the setup), open the scan and press
+**Train 3DGS scene**. It can be pressed while the dataset is still being made; the
+training then waits in line.
+- **Training settings** are listed under the buttons, open, in four groups:
+  steps, splats, image size and file format; exposure correction; masks and
+  calibration correction; scoring. The last settings used are offered again.
+- The panel shows the training step. With the usual settings (15,000 steps,
+  5 million splats), 728 images took about 6.5 minutes on an RTX 5070.
+- People and the rig are left out, using the dataset's masks.
+- The scene is written into the dataset's own folder, as
+  `runs/<capture>/splat/splat.ply` (or `.sog`, `.spz`), with `train.json`
+  (what was run) and `train.log` beside it. A run at
+  5 million splats needs about 5 GB of free space.
+- **Open the scene** shows it in LichtFeld Studio on this computer.
+- After training the scene is scored against its photos: it is rendered from each
+  photo's camera and compared with the photo (PSNR, SSIM, LPIPS). **Quality
+  report** opens the charts: PSNR along the capture, how the photos are spread,
+  each lens, and the lowest photos beside their renders. The files are in
+  `splat/evaluation/`.
+  - By default the scores measure fit to training photos. Set **Hold out every
+    Nth position** to 5 to reserve every fifth position with all its views.
+    Only held-out photos are then scored.
+  - Scoring every photo takes longer than the training itself on a large scan.
+    **Score every Nth photo** in the settings makes it quicker; 0 turns it off.
+- **LiDAR depth** defaults to **off**. Choose **build mesh** to reconstruct a
+  surface and use filtered metric depth. See [depth, held-out views and landmark
+  checks](docs/DEPTH.md) for a comparison on the same photos.
+- With LiDAR only, run `splatrig build-surface runs/scan/session --optimize
+  --output runs/refined`. This checks occlusion and small openings against
+  the timed rays while keeping the original poses. See the
+  [standalone mesh guide](docs/DEPTH.md#refine-a-standalone-mesh).
+- **Train again** makes a new scene and keeps the old one; **Delete 3DGS scene**
+  removes them and keeps the dataset.
 
-```sh
-python train.py -s ~/splatrig-runs/<capture>/dataset
-```
-
-With LichtFeld Studio, use the masks so the rig and people are not trained. Builds
-from `0350159a0` (2026-11-30) do not converge on PNG datasets such as these
-(MrNeRF/LichtFeld-Studio#4345). Use an earlier build, or the three-line fix, and
-check a short `--eval` run first (see
+LichtFeld builds from `0350159a0` (2026-11-30) up to the fix `edca66079`
+(2026-12-03, MrNeRF/LichtFeld-Studio#4346) do not converge on PNG datasets such as
+these; use a build with the fix (see
 [hardware integration](docs/HARDWARE.md#dataset-quality-steps)).
 
+Any other trainer that reads COLMAP folders works on the dataset folder. To run
+the original [3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting)
+on a capture named `scan`, run this from the SplatRig project directory. This
+trainer ignores the masks.
+
 ```sh
-LichtFeld-Studio -d ~/splatrig-runs/<capture>/dataset --mask-mode ignore
+python /path/to/gaussian-splatting/train.py -s runs/scan/dataset
 ```
 
 Press Ctrl+C in the terminal to stop the console, GLIM and the driver.
@@ -211,6 +258,7 @@ The same calibration and processing without the console:
 tools/splatrig-ros calibrate-gyro ~/captures/<rotation capture> --output runs/calibration
 tools/splatrig-ros process-capture ~/captures/<capture> --output runs/<name> \
   --calibration runs/calibration/calibration.json
+tools/splatrig-ros train runs/<name>/dataset --output runs/<name>/splat
 ```
 
 ### Without hardware

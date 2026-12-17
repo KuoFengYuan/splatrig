@@ -56,6 +56,22 @@ accuracy measurement.
 Python 3.10 is included in the prepared CI matrix but was not installed locally;
 that runtime and hosted CI have not been run in this local-only phase.
 
+## Mesh depth and held-out positions, 2026-12-16
+
+The [depth and holdout workflow](DEPTH.md) ran on the synthetic panoramic room.
+Eight positions with eight 128 × 128 views each gave 48 training views and 16 test
+views at positions 4 and 8. Open3D CPU 0.20 produced a surface and 64 depth maps
+with binary masks. LichtFeld Studio `9157af335` used all 48 training depth maps
+in metric mode with automatic generation off. At 300 iterations, one comparison
+on those same 16 test photos gave 18.40 dB PSNR with depth off and 18.28 dB with
+mesh depth. This short run checks data flow. It establishes no image quality gain.
+
+A rotated camera, a plane and an occluding plate checked Z depth, first hits and
+invalid regions analytically. COLMAP read six training images from a separate
+eight-image fixture. The console started a mesh training run and opened its
+quality report in Chrome. The controls, report and preview were checked at
+1280 × 880 and 390 × 844. Real landmark measurements remain pending.
+
 ## Not established by these checks
 
 - MAX2 capture, or any moving or long-duration LiDAR capture.
@@ -65,7 +81,7 @@ that runtime and hosted CI have not been run in this local-only phase.
 - Original .360/EAC decoding and conversion of real MAX2 stitched panoramas.
 - Rolling shutter, stitching parallax or masks in panorama views.
 - Real indoor/outdoor geometry accuracy.
-- 3DGS training, image quality or trainer-specific compatibility.
+- Improvements to real 3DGS image quality or compatibility with other trainers.
 - Physical phone interaction, sensor thermals or portable power/runtime.
 
 The ROS recorder was tested with constructed messages, not a running ROS graph.

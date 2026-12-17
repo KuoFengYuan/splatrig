@@ -4,7 +4,10 @@
 Captures stay where the recorder wrote them and are not modified. Besides the
 console's own (capture-log.json), the library lists folders that a capture source
 recognizes (see sources.py), such as phone bundles. What the console
-adds lives beside its outputs: <root>/library/<capture>.json holds the name and the
+adds lives beside its outputs: datasets in <root>/<capture> and calibrations in
+<root>/calibration-<capture> (a number is appended when the folder exists). A scene
+trained from a dataset is kept with it, in <root>/<capture>/splat, so that one folder
+holds what was made from a scan. <root>/library/<capture>.json holds the name and the
 live guide's summary at Stop, and <root>/library/covers/<capture>.jpg a snapshot of
 the live map. Deleting moves a capture and its outputs into `.deleted` folders with
 a dated marker; restoring moves them back, and they are purged after `keep_days`.
@@ -19,6 +22,7 @@ import re
 import shutil
 import time
 
+from .evaluate import stored_scores
 from .keyframes import quality_notes
 from .sources import find
 
@@ -28,6 +32,11 @@ COVER_MAX = 800_000
 DELETED = ".deleted"
 SORTS = ("newest", "oldest", "name", "largest")
 FILTERS = ("all", "dataset", "unprocessed")
+SPLAT_FILES = ("splat.ply", "splat.sog", "splat.spz")
+SCENE = re.compile(r"splat(-\d+)?")
+SCENE_PARTS = re.compile(r"\.?splat(-\d+)?(-work|-failed)?")
+# What outlives the dataset in its folder: scenes trained from it and meshes made from them.
+KEPT = re.compile(r"\.?(splat|mesh)(-[A-Za-z0-9._-]+)?")
 
 
 def default_name(started: float) -> str:
@@ -44,6 +53,51 @@ def describe(source, folder: Path) -> dict:
     except (OSError, ValueError):
         return {}
     return described if isinstance(described, dict) else {}
+
+
+def made(folder: Path) -> float:
+    """When a job published a folder. A dataset's folder changes again when a scene is
+    trained into it or deleted from it, so the dataset itself gives the time."""
+    for part in ("process.json", "dataset"):
+        if (folder / part).exists():
+            return (folder / part).stat().st_mtime
+    return folder.stat().st_mtime
+
+
+def output_folders(root: Path, name: str) -> list[Path]:
+    """Datasets (with the scenes trained from them) and calibrations made from a
+    capture, newest last, with the work and failed folders of their jobs."""
+    if not root.is_dir():
+        return []
+    pattern = re.compile(rf"(calibration-)?{re.escape(name)}(-\d+)?|"
+                         rf"\.(calibration-)?{re.escape(name)}(-\d+)?-(work|failed)")
+    found = [p for p in root.iterdir()
+             if not p.is_symlink() and p.is_dir() and pattern.fullmatch(p.name)]
+    return sorted(found, key=made)
+
+
+def dataset_folders(root: Path, name: str) -> list[Path]:
+    """Finished dataset runs of a capture, newest last."""
+    return [p for p in output_folders(root, name)
+            if p.name.startswith(name) and (p / "dataset").is_dir()]
+
+
+def splat_file(folder: Path) -> Path | None:
+    """The trained scene in a training run's folder, in whichever format it was exported."""
+    for name in SPLAT_FILES:
+        if not (folder / name).is_symlink() and (folder / name).is_file():
+            return folder / name
+    return None
+
+
+def splat_folders(root: Path, name: str) -> list[Path]:
+    """Finished training runs of a capture, newest last. Each is in the folder of the
+    dataset it was trained from, which may have been deleted since."""
+    found = [scene for run in output_folders(root, name) if run.name.startswith(name)
+             for scene in run.iterdir()
+             if not scene.is_symlink() and scene.is_dir()
+             and SCENE.fullmatch(scene.name) and splat_file(scene)]
+    return sorted(found, key=lambda p: p.stat().st_mtime)
 
 
 def folder_size(path: Path) -> int:
@@ -90,14 +144,27 @@ class Library:
                 if NAME.fullmatch(f.name) and f.is_dir() and self.is_scan(f)]
 
     def outputs(self, name: str, root: Path | None = None) -> list[Path]:
-        """Datasets and calibrations made from a capture, newest last."""
-        root = root or self.root
-        if not root.is_dir():
-            return []
-        pattern = re.compile(rf"(calibration-)?{re.escape(name)}(-\d+)?|"
-                             rf"\.(calibration-)?{re.escape(name)}(-\d+)?-(work|failed)")
-        found = [p for p in root.iterdir() if p.is_dir() and pattern.fullmatch(p.name)]
-        return sorted(found, key=lambda p: p.stat().st_mtime)
+        """Datasets (with their trained scenes) and calibrations of a capture, newest last."""
+        return output_folders(root or self.root, name)
+
+    def splat(self, name: str, datasets=None) -> dict | None:
+        """The newest trained scene of a capture and what its training recorded."""
+        runs = splat_folders(self.root, name)
+        if not runs:
+            return None
+        try:
+            report = json.loads((runs[-1] / "train.json").read_text(encoding="utf-8"))
+            report = report if isinstance(report, dict) else {}
+        except (OSError, ValueError):
+            report = {}
+        datasets = dataset_folders(self.root, name) if datasets is None else datasets
+        return {"path": str(splat_file(runs[-1])),
+                "iterations": report.get("iterations"), "gaussians": report.get("gaussians"),
+                "seconds": report.get("seconds"), "bytes": report.get("splat_bytes"),
+                "masks": report.get("masks"), "options": report.get("options"),
+                "evaluation": stored_scores(runs[-1]),
+                # False when the dataset was made again, or deleted, after this training
+                "current": bool(datasets) and runs[-1].parent == datasets[-1]}
 
     def meta(self, name: str) -> dict:
         try:
@@ -156,8 +223,15 @@ class Library:
         meta = self.meta(name)
         outputs = self.outputs(name)
         datasets = [p for p in outputs if p.name.startswith(name) and (p / "dataset").is_dir()]
+        splat = self.splat(name, datasets)
         calibrations = [p for p in outputs if p.name.startswith("calibration-") and
                         (p / "calibration.json").is_file()]
+        # A saved calibration can still protect its recording after a change of root.
+        if calibration is not None and calibration.name == "calibration.json" and \
+                calibration.parent.parent != self.root and \
+                re.fullmatch(rf"calibration-{re.escape(name)}(-\d+)?", calibration.parent.name) and \
+                calibration.is_file():
+            calibrations.insert(0, calibration.parent)
         current = calibration is not None and any(
             calibration.resolve().is_relative_to(p.resolve()) for p in calibrations)
         running = job is not None and job.get("capture") == name and not job.get("finished_ns")
@@ -177,6 +251,8 @@ class Library:
         tags = [source.LABEL] if source is not None else []
         if described.get("purpose") == "calibration":
             tags.append("calibration scan")
+        if splat:
+            tags.append("3DGS scene")
         if not video:
             tags.append("LiDAR only")
         if current:
@@ -191,6 +267,7 @@ class Library:
                 "status": status, "stage": job.get("stage") if running else None,
                 "stages": job.get("stages") if running else None, "tags": tags,
                 "dataset": str(datasets[-1] / "dataset") if datasets else None,
+                "splat": splat,
                 "calibration": str(calibrations[-1] / "calibration.json") if calibrations else None,
                 "current_calibration": current, "guide": meta.get("guide"),
                 "last_error": meta.get("last_error"),
@@ -251,13 +328,38 @@ class Library:
         temporary.replace(path)
 
     def delete_dataset(self, name: str) -> int:
-        """Remove the datasets made from a capture; the recording and calibrations stay."""
+        """Remove the datasets made from a capture; the recording, calibrations and
+        the scenes trained from the datasets stay."""
         self.capture(name)
         removed = 0
         for path in self.outputs(name):
-            if path.name.startswith(name) or path.name.startswith("." + name):
+            if path.name.startswith("." + name):
                 shutil.rmtree(path)
                 removed += 1
+            elif path.name.startswith(name):
+                for part in path.iterdir():
+                    if KEPT.fullmatch(part.name):
+                        continue
+                    shutil.rmtree(part) if part.is_dir() and not part.is_symlink() \
+                        else part.unlink()
+                if not any(path.iterdir()):
+                    path.rmdir()
+                removed += 1
+        return removed
+
+    def delete_splat(self, name: str) -> int:
+        """Remove the trained scenes of a capture; the recording and datasets stay."""
+        self.capture(name)
+        removed = 0
+        for path in self.outputs(name):
+            if not path.name.startswith(name):
+                continue
+            for part in path.iterdir():
+                if not part.is_symlink() and part.is_dir() and SCENE_PARTS.fullmatch(part.name):
+                    shutil.rmtree(part)
+                    removed += 1
+            if not any(path.iterdir()):  # its dataset was deleted earlier
+                path.rmdir()
         return removed
 
     # ---------- Recently Deleted ----------

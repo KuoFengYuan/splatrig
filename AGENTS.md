@@ -50,6 +50,8 @@ change. Read the relevant modules and bounded documentation sections.
   calibration. Provisional output must stay visibly marked.
 - Captures are immutable inputs. New outputs use distinct directories and publish
   only after success. Do not silently discard data when a budget is reached.
+- By default, save local results such as demos, trained scenes and evaluation
+  reports under `runs/` in this project.
 - The offline core stays free of ROS, CUDA and external SLAM imports.
 - Synthetic fixtures verify software contracts. They establish no sensor accuracy,
   live throughput, 3DGS image quality or physical-device readiness.

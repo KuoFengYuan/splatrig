@@ -18,10 +18,14 @@ out (near the sensor, outside the trajectory) give no depth.
 
 from __future__ import annotations
 
+import atexit
 import json
 import math
+import os
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import zlib
 
 from .geometry import Pose
@@ -30,12 +34,12 @@ MAX_MM = 65535
 
 
 def png16_bytes(width: int, height: int, rows) -> bytes:
-    """16-bit grayscale PNG from rows of integers (0..65535), unfiltered."""
+    """16-bit grayscale PNG from integer rows or packed big-endian rows, unfiltered."""
     def chunk(kind, payload):
         return (struct.pack(">I", len(payload)) + kind + payload +
                 struct.pack(">I", zlib.crc32(kind + payload) & 0xffffffff))
     pack = struct.Struct(f">{width}H").pack
-    raw = b"".join(b"\0" + pack(*row) for row in rows)
+    raw = b"".join(b"\0" + (row if isinstance(row, bytes) else pack(*row)) for row in rows)
     if len(raw) != height * (1 + 2 * width):
         raise ValueError("PNG row dimensions do not match the image size")
     return (b"\x89PNG\r\n\x1a\n" +
@@ -182,10 +186,83 @@ def write_depth_maps(dataset: Path, *, voxel_m=None, scale=4, progress=None) -> 
                                  "min": round(covered[0], 3)} if covered else None}
 
 
-def add_depth(dataset: Path, output: Path, *, scale=4) -> dict:
+def _mesh_worker(arguments, progress=None):
+    """Use the optional geometry interpreter without importing it into the core."""
+    python = os.environ.get("SPLATRIG_MESH_PYTHON") or sys.executable
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+    command = [python, "-m", "splatrig.meshdepth", *map(str, arguments)]
+    cause = ""
+    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace") as process:
+        atexit.register(process.terminate)
+        try:
+            for line in process.stdout:
+                if line.startswith("mesh-view "):
+                    if progress:
+                        _, current, total = line.split()
+                        progress(int(current), int(total))
+                elif line.strip():
+                    cause = line.strip()
+        except BaseException:
+            process.terminate()
+            raise
+        finally:
+            atexit.unregister(process.terminate)
+    if process.returncode:
+        cause = cause or f"worker exited with code {process.returncode}"
+        if "ImportError" in cause or "ModuleNotFoundError" in cause:
+            cause += " (install splatrig[mesh] or set SPLATRIG_MESH_PYTHON)"
+        raise ValueError(f"Cannot build mesh: {cause}")
+
+
+def scan_session(dataset):
+    """Only associate a binary session in the standard process-capture layout."""
+    session = dataset.parent / "session"
+    if (dataset.name == "dataset" and (dataset.parent / "process.json").is_file()
+            and (session / "points.bin").is_file()):
+        return session
+    return None
+
+
+def build_surface(session: Path, output: Path, *, voxel=0.03, poisson_depth=0, optimize=False):
+    """Reconstruct a standalone surface, including sessions without cameras."""
+    from .export import new_output
+    if not math.isfinite(voxel) or voxel <= 0:
+        raise ValueError("Expected a positive voxel size")
+    if type(poisson_depth) is not int or (poisson_depth and not 5 <= poisson_depth <= 12):
+        raise ValueError("Poisson depth must be 0 (auto) or 5 to 12")
+    with new_output(output, session) as work:
+        arguments = ["--surface", session, work, voxel, poisson_depth]
+        if optimize:
+            arguments.append("--optimize")
+        _mesh_worker(arguments)
+        report = json.loads((work / "surface-report.json").read_text(encoding="utf-8"))
+    return {**report, "output": str(output.resolve())}
+
+
+def write_mesh_depth(dataset: Path, output: Path, *, poisson_depth=0, progress=None,
+                     session=None) -> dict:
+    """Build depth in an unpublished folder. Keep the geometry libraries out of ROS."""
+    if type(poisson_depth) is not int or (poisson_depth and not 5 <= poisson_depth <= 12):
+        raise ValueError("Poisson depth must be 0 (auto) or 5 to 12")
+    for name in ("depths", "depth-confidence", "surface.ply", "depth-report.json"):
+        if (output / name).exists():
+            raise ValueError(f"{output} already contains {name}")
+    arguments = [dataset, output, poisson_depth]
+    if session is None:
+        session = scan_session(dataset)
+    if session is not None:
+        arguments.append(session)
+    _mesh_worker(arguments, progress)
+    result = json.loads((output / "depth-report.json").read_text(encoding="utf-8"))
+    result.pop("views")
+    return result
+
+
+def add_depth(dataset: Path, output: Path, *, scale=4, mesh=False, poisson_depth=0,
+              session=None) -> dict:
     """A new dataset folder: the given one (files hard-linked where possible) plus
     depths/. The source dataset is not modified; the output appears only on success."""
-    import os
     import shutil
     from .export import new_output
     dataset = dataset.resolve()
@@ -193,6 +270,12 @@ def add_depth(dataset: Path, output: Path, *, scale=4) -> dict:
         raise ValueError(f"{dataset} is not a SplatRig dataset folder")
     if (dataset / "depths").exists():
         raise ValueError(f"{dataset} already has depths/")
+    if poisson_depth and not mesh:
+        raise ValueError("--poisson-depth needs --mesh-depth")
+    if session is not None and not mesh:
+        raise ValueError("--session needs --mesh-depth")
+    if mesh and session is None:
+        session = scan_session(dataset)
     with new_output(output, dataset) as root:
         for path in sorted(dataset.rglob("*")):
             target = root / path.relative_to(dataset)
@@ -203,5 +286,6 @@ def add_depth(dataset: Path, output: Path, *, scale=4) -> dict:
                 os.link(path, target)
             except OSError:
                 shutil.copy2(path, target)
-        report = write_depth_maps(root, scale=scale)
+        report = (write_mesh_depth(root, root, poisson_depth=poisson_depth, session=session) if mesh
+                  else write_depth_maps(root, scale=scale))
     return {**report, "dataset": str(output.resolve()), "source_dataset": str(dataset)}
