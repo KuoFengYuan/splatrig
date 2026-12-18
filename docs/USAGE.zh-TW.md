@@ -46,7 +46,8 @@ splatrig add-depth runs/quickstart/dataset --mesh-depth \
 ## 建立 LiDAR 網格
 
 [二進位工作階段](FORMAT.zh-TW.md#掃描檔案)需有 `points.bin`、`trajectory.jsonl`、
-`capture-meta.json`、`rig.json` 和 `clock.json`。軌跡須涵蓋所有回波時間，無需照片。
+`capture-meta.json`、`rig.json` 和 `clock.json`。軌跡須涵蓋所有回波時間。
+照片可有可無，只用來為網格上色。
 
 ```sh
 python -m pip install -e '.[mesh]'
@@ -57,6 +58,14 @@ splatrig build-surface runs/scan/session --voxel 0.03 --optimize \
 用 `surface.ply` 看網格，`points.ply` 看取樣點。在 `surface-report.json` 核對
 `provisional` 和 `optimization`。要[比較精修前後](DEPTH.zh-TW.md#精修獨立網格)，
 移除 `--optimize` 並換一個輸出目錄。
+
+工作階段有照片時，網格會帶頂點顏色。`process-capture` 產生的工作階段會使用旁邊的
+`dataset/`。可用 `--dataset` 指定另一個資料集，或用 `--no-colors` 輸出不上色的網格。
+
+- 每個頂點取所有看得到它的照片的加權平均，距離近、正對的照片權重最高。
+- 遮罩像素、被擋住的頂點和表面的背面不會取色。
+- 沒有照片看到的頂點是中灰色，報告的 `colors` 會列出數量。
+- 位姿版本不同的資料集會被拒絕。
 
 <details>
 <summary>用合成房間試跑獨立建面</summary>
@@ -181,6 +190,28 @@ splatrig evaluate runs/scan/splat --dataset runs/scan/dataset
 要在成功後取代已有報告，請加上 `--replace`。
 
 </details>
+
+## 為網格貼圖
+
+預設輸出是頂點顏色，不需要額外工具。貼圖是選用步驟，用在需要比頂點更細的顏色時。
+需要 `.[mesh]` 以及 [mvs-texturing](HARDWARE.zh-TW.md#選用工具) 的 `texrecon`。請先完成位姿精修。
+
+```sh
+splatrig texture-mesh runs/scan/dataset --surface runs/scan/mesh \
+  --output runs/scan/textured
+```
+
+`texrecon` 為每個面挑一張照片，並修勻接縫兩側的顏色。它會寫出許多張貼圖頁，
+SplatRig 再把它們排進同一張圖，所以資料夾裡是 `mesh.obj`、`mesh.mtl` 和一張 `mesh.jpg`。
+
+- 照片中被遮罩的像素不會用來貼圖。
+- 貼圖頁合起來超過 `--max-texture`（預設 16384）像素時會一起縮小，
+  `texture.json` 的 `page_scale` 記錄縮放比例。
+- 沒有照片拍到的面仍留在網格裡，但沒有顏色。
+- `--keep-pages` 會把原本的貼圖頁和對應的 OBJ 保留在 `pages/`。
+
+顏色和資料集的位姿、時間一樣屬於暫定結果。網格本身有錯的地方（例如玻璃），
+照片會貼到錯的表面上。
 
 ## 找到輸出檔案
 

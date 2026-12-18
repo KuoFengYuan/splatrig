@@ -72,11 +72,24 @@ Poisson octree depth defaults to 5–11 for a map and up to 12 for fine samples.
    windows as observed, or observed once and crossed at least twice.
    This targets transient geometry. Time windows can share a viewpoint.
    Grazing surfaces, moving objects and reflections still need inspection.
-3. Remove isolated samples. In nonplanar regions with repeated support and at
-   least three returns, resample the original returns at half the voxel size.
+3. Remove isolated samples. Range noise spreads a smooth surface over several
+   layers of cells. Fit a plane and then a quadric to the cells within four
+   voxels, weighted by their returns. Where the quadric bends less than a sixth
+   of a voxel and the residual deviation is under three quarters of a voxel,
+   move cells within 2.5 deviations, and at most one voxel, onto the quadric
+   and merge them into one layer. Drop cells beyond that with under half of
+   the neighbourhood's typical returns when they lie within two voxels of the
+   quadric, and under a fifth farther away. Next to a wall or an object the
+   neighbourhood is not smooth. There a cell joins the surface beside it when
+   it lies within 1.5 deviations, and at most half a voxel, of the planes of
+   three of its cells. Thin objects and cells with strong support off the
+   surface keep their positions. Relief lower than these limits is flattened.
+   The report counts `sheet_cells`, `sheet_samples` and `sheet_outlier_cells`.
+4. In the remaining nonplanar regions with repeated support and at least three
+   returns, resample the original returns at half the voxel size.
    Orient normals toward an observing LiDAR origin. Trim Poisson vertices farther
    than two voxels from retained samples, or three in map-only mode.
-4. Repair only simple, nearly planar interior loops with perimeter up to ten
+5. Repair only simple, nearly planar interior loops with perimeter up to ten
    voxels and radius up to two voxels. Reject folds and unsupported centres.
    Leave larger gaps open. Patch triangles are excluded from depth supervision.
 
@@ -155,7 +168,19 @@ RMSE and signed bias overall and by camera. Compare at the same resolution.
 The command does not change calibration. Physical accuracy requires independent
 measurements on the actual rig.
 
-## Optional IMU interpolation before replay
+## IMU interpolation before replay
+
+`process-capture` adds poses at the LiDAR's IMU samples between the SLAM poses, so
+points and photos follow the hand's motion inside each 0.1 s instead of a straight
+line. The SLAM poses themselves do not move. The working trajectory keeps them in
+`anchors.jsonl`, and `trajectory.jsonl` holds the denser poses under the same
+revision. `steps.imu_poses` in `process.json` gives the number of poses and how far
+they are from straight interpolation.
+
+The step needs numpy and scipy from the mesh extra. Without them, or when the IMU
+does not cover the trajectory, has a gap above 20 ms, or puts a pose more than 5 cm
+or 5° from the straight path, the SLAM poses are used as before and
+`steps.imu_poses.reason` says why. `--no-imu-poses` turns the step off.
 
 <details>
 <summary>Python API, units and trajectory requirements</summary>
@@ -181,6 +206,7 @@ body rates and specific force and distributes the endpoint corrections within ea
 interval. The original anchor poses are preserved. This step alone cannot remove
 drift between visits. Write a new revision, retain the calibration and clock
 status, and recompute the map and any photo poses with that revision before
-building a mesh. The standard processing commands keep their existing interpolation.
+building a mesh. `process-capture` runs the step on the trajectory it has just
+imported, before anything reads it, so there the revision stays the same.
 
 </details>

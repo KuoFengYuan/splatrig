@@ -105,6 +105,87 @@ class BeamTests(unittest.TestCase):
         with patch("splatrig.visibility.MAX_CELLS", 2), self.assertRaisesRegex(ValueError, "budget"):
             Visibility(origins, ends, np.arange(5), .03)
 
+    def test_noisy_sheet_is_thinned_and_structure_is_left_alone(self):
+        import numpy as np
+        from splatrig.surfaces import adaptive_samples, bins, smooth_sheets
+
+        rng = np.random.default_rng(7)
+        voxel = .03
+        floor = np.column_stack((rng.uniform(-.6, .6, (60000, 2)), rng.normal(0, .012, 60000)))
+        rod = np.column_stack((rng.uniform(-.012, .012, (4000, 2)), rng.uniform(.05, .4, 4000)))
+        weak = np.array([[.3, .3, .045], [-.3, .2, -.05], [.2, -.35, .05]])
+        # Just above the floor: a few returns are noise, as many as the floor has are a thing.
+        few = (.315, -.315, .045) + rng.uniform(-.004, .004, (8, 3))
+        thing = (-.315, -.315, .045) + rng.uniform(-.004, .004, (60, 3))
+        means, _, _, count = bins(np.vstack((floor, rod, weak, few, thing)), voxel)
+        on, stray, moved = smooth_sheets(means, count, voxel)
+        cell = lambda point: np.linalg.norm(means - point, axis=1).argmin()
+        self.assertEqual((count[cell(few.mean(axis=0))], count[cell(thing.mean(axis=0))]), (8, 60))
+        self.assertTrue(stray[cell(few.mean(axis=0))])
+        self.assertFalse((on | stray)[cell(thing.mean(axis=0))])
+        inner = (np.abs(means[:, :2]).max(axis=1) < .45) & (np.hypot(*means[:, :2].T) > .2)
+        low = inner & (np.abs(means[:, 2]) < .02)
+        self.assertGreater(on[low].mean(), .97)
+        self.assertGreater(means[low, 2].std(), .006)
+        self.assertLess(moved[on & inner, 2].std(), .003)
+        self.assertFalse((on & stray).any())
+        for point in weak:
+            self.assertTrue(stray[np.linalg.norm(means - point, axis=1).argmin()])
+        tall = (np.abs(means[:, :2]).max(axis=1) < .02) & (means[:, 2] > .06)
+        self.assertGreater(tall.sum(), 8)
+        self.assertFalse((on | stray)[tall].any())
+
+        # Two exact planes meeting at a right angle: nothing moves and the edge stays sharp.
+        a, b = np.meshgrid(np.arange(-.3, .3, .006), np.arange(0, .3, .006))
+        corner = np.vstack((np.column_stack((a.ravel(), b.ravel(), 0*a.ravel())),
+                            np.column_stack((a.ravel(), 0*a.ravel(), b.ravel()))))
+        means, _, _, count = bins(corner + .0005, voxel)
+        on, stray, moved = smooth_sheets(means, count, voxel)
+        middle = np.abs(means[:, 0]) < .15
+        edge = middle & (means[:, 1] < .03) & (means[:, 2] < .03)
+        face = middle & (means[:, 1] > .15) & (means[:, 1] < .2)
+        self.assertFalse(stray[edge].any())
+        self.assertLess(np.abs(moved[edge] - means[edge]).max(), .001)
+        self.assertTrue(on[face].all())
+        self.assertLess(np.abs(moved[face] - means[face]).max(), 1e-6)
+
+        # A noisy floor runs up to a noisy wall: it is thinned next to the wall as well,
+        # and the wall above it stays where it is.
+        ground = np.column_stack((rng.uniform(-.6, .3, 45000), rng.uniform(-.6, .6, 45000),
+                                  rng.normal(0, .01, 45000)))
+        wall = np.column_stack((rng.normal(.3, .01, 30000), rng.uniform(-.6, .6, 30000),
+                                rng.uniform(0, .6, 30000)))
+        means, _, _, count = bins(np.vstack((ground, wall)), voxel)
+        on, stray, moved = smooth_sheets(means, count, voxel)
+        along = np.abs(means[:, 1]) < .4
+        beside = along & (means[:, 0] > .2) & (means[:, 0] < .27) & (np.abs(means[:, 2]) < .02)
+        self.assertGreater(beside.sum(), 50)
+        self.assertGreater(on[beside].mean(), .9)
+        self.assertLess(np.abs(moved[on & beside, 2]).max(), .008)
+        upright = along & (np.abs(means[:, 0] - .3) < .02) & (means[:, 2] > .09) & (means[:, 2] < .5)
+        self.assertGreater(upright.sum(), 200)
+        self.assertFalse(stray[upright].any())
+        self.assertLess(np.abs(moved[upright, 2] - means[upright, 2]).max(), .004)
+
+        class Seen:
+            windows = 2
+            keep = np.ones(len(floor), bool)
+
+            def reliable(self, xyz):
+                return np.ones(len(xyz), bool)
+
+            def stats(self):
+                return {}
+
+        points, eyes, good, stats = adaptive_samples(floor + (0, 0, 1.), floor, Seen(), voxel)
+        self.assertEqual(len(points), len(eyes))
+        self.assertEqual(stats["fine_samples"], 0)
+        self.assertGreater(stats["sheet_cells"], 1.3 * stats["sheet_samples"])
+        self.assertLess(len(points), 1.25 * 40 * 40)
+        centre = np.abs(points[:, :2]).max(axis=1) < .5
+        self.assertLess(points[centre, 2].std(), .004)
+        self.assertEqual(stats["trusted_samples"], int(good.sum()))
+
     def test_fills_only_inner_loop_and_excludes_patch_from_depth(self):
         import numpy as np
         import open3d as o3d

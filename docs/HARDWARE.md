@@ -83,6 +83,7 @@ In `~/.config/splatrig/env` keep only the tools you installed and replace the ex
 ```sh
 export SPLATRIG_COLMAP=/path/to/colmap
 export SPLATRIG_LICHTFELD=/path/to/LichtFeld-Studio
+export SPLATRIG_TEXRECON=/path/to/texrecon
 export SPLATRIG_TORCH_PYTHON=/path/to/python
 ```
 
@@ -90,6 +91,9 @@ export SPLATRIG_TORCH_PYTHON=/path/to/python
   When COLMAP is unavailable, processing keeps the LiDAR poses.
 - A CUDA build of [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio)
   enables training and scoring. Dataset export works without it.
+- `texrecon` from [mvs-texturing](https://github.com/nmoehrle/mvs-texturing)
+  [textures a mesh](USAGE.md#texture-a-mesh). Build it with CMake as its README
+  describes. It needs libpng, libjpeg, libtiff and TBB.
 - For person masks, select a Python with PyTorch and torchvision. For finer
   outlines, optionally install SAM 2.1 into the same environment.
 
@@ -611,6 +615,8 @@ success and preserves `.<run>-failed` for diagnosis on failure.
 
 1. Import timed points and IMU samples, write a GLIM bag and configuration,
    run GLIM offline on ROS domain 73 by default and import `traj_imu.txt`.
+   [IMU-rate poses](DEPTH.md#imu-interpolation-before-replay) are then added
+   between the SLAM poses unless `--no-imu-poses` is given.
 2. Download the single new MAX2 `.360` file or supply a local file with `--video`.
    Downloads are refused during recording. A transfer shorter than the camera's
    `Content-Length` is removed and reported. Keep the camera awake.

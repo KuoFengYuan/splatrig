@@ -64,21 +64,92 @@ def from_session(session, voxel, depth, *, report=None, path=None, optimize=Fals
         **info, **stats, "input_points": info["raw_points"], "visibility": counts}
 
 
-def finish(mesh, tree, voxel, output, stats):
+def paint(mesh, dataset, revision):
+    """Colour every vertex from the photos that see it: unmasked, facing the camera and
+    with nothing in front. Vertices no photo sees are left mid grey and counted."""
+    report, views = dataset_views(dataset)
+    if report.get("pose_revision") != revision:
+        raise ValueError("The photos and the LiDAR session have different pose revisions")
+    vertices = np.asarray(mesh.vertices, dtype=np.float32)
+    normals = np.asarray(o3d.geometry.TriangleMesh(mesh).compute_vertex_normals().vertex_normals,
+                         dtype=np.float32)
+    scene = make_scene(mesh)
+
+    def seen(name):
+        _, pose, (w, h), (fx, fy, cx, cy) = views[name]
+        rotation = np.asarray(rotation_matrix(pose.quaternion_wxyz), dtype=np.float32)
+        eye = np.asarray(pose.translation, dtype=np.float32)
+        z = (vertices - eye) @ rotation[:, 2]
+        ahead = np.flatnonzero((z > NEAR_M) & (z <= FAR_M))
+        rays = vertices[ahead] - eye
+        u = fx * (rays @ rotation[:, 0]) / z[ahead] + cx
+        v = fy * (rays @ rotation[:, 1]) / z[ahead] + cy
+        keep = (u >= 0) & (u < w) & (v >= 0) & (v < h)
+        ahead, rays, u, v = ahead[keep], rays[keep], u[keep], v[keep]
+        distance = np.linalg.norm(rays, axis=1)
+        facing = -np.einsum("ij,ij->i", rays, normals[ahead]) / distance
+        keep = facing >= MIN_COSINE
+        # A photo pixel covers far less than the gap between vertices, so read the
+        # photo at a quarter of its size or less.
+        step = max(1, min(w, h) // 256)
+        with Image.open(local_file(dataset, f"images/{name}")) as photo:
+            if photo.size != (w, h):
+                raise ValueError(f"Photo size differs from the camera for {name}")
+            pixels = np.asarray(photo.convert("RGB").reduce(step), dtype=np.float32)
+        row = np.minimum((v / step).astype(np.intp), pixels.shape[0] - 1)
+        column = np.minimum((u / step).astype(np.intp), pixels.shape[1] - 1)
+        if (dataset / "masks" / name).is_file():
+            with Image.open(dataset / "masks" / name) as mask:
+                if mask.size != (w, h):
+                    raise ValueError(f"Mask size differs from the camera for {name}")
+                clear = np.asarray(mask.convert("L").reduce(step)) >= 250
+            keep &= clear[row, column]
+        ahead, rays, distance = ahead[keep], rays[keep], distance[keep]
+        # The ray stops 2 cm and 1% short of its vertex, so the surface around the
+        # vertex does not hide it.
+        probe = np.empty((len(ahead), 6), dtype=np.float32)
+        probe[:, :3] = eye
+        probe[:, 3:] = rays * np.maximum(0, 1 - 0.02 / distance - 0.01)[:, None]
+        hidden = scene.test_occlusions(o3d.core.Tensor.from_numpy(probe), tfar=1.0,
+                                       nthreads=THREADS).numpy()
+        ahead = ahead[~hidden]
+        weight = (facing[keep] / distance**2)[~hidden]
+        return ahead, pixels[row[keep][~hidden], column[keep][~hidden]] * weight[:, None], weight
+
+    total = np.zeros((len(vertices), 3))
+    weights = np.zeros(len(vertices))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for index, colours, weight in pool.map(seen, views):
+            total[index] += colours
+            weights[index] += weight
+    done = weights > 0
+    colour = np.full((len(vertices), 3), 128 / 255)
+    colour[done] = total[done] / weights[done, None] / 255
+    mesh.vertex_colors = o3d.utility.Vector3dVector(colour)
+    return {"photos": len(views), "colored_vertices": int(done.sum()),
+            "uncolored_vertices": int((~done).sum()), "uncolored_rgb": [128, 128, 128]}
+
+
+def finish(mesh, tree, voxel, output, stats, dataset=None):
     if "patch_triangles" not in stats:
         stats.update(repair(mesh, tree, voxel))
+    if dataset is not None:
+        stats["colors"] = paint(mesh, dataset, stats["pose_revision"])
+    else:
+        # Poisson hands back black for a cloud without colours; save no colour instead.
+        mesh.vertex_colors = o3d.utility.Vector3dVector()
     if not mesh.has_triangles() or not o3d.io.write_triangle_mesh(str(output / "surface.ply"), mesh):
         raise ValueError("Could not save surface.ply")
 
 
-def surface_only(session, output, voxel, depth, *, optimize=False):
+def surface_only(session, output, voxel, depth, *, optimize=False, dataset=None):
     mesh, tree, _, stats = from_session(session, voxel, depth, optimize=optimize)
-    finish(mesh, tree, voxel, output, stats)
+    finish(mesh, tree, voxel, output, stats, dataset)
     samples = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(tree.data.copy()))
     if not o3d.io.write_point_cloud(str(output / "points.ply"), samples):
         raise ValueError("Could not save surface samples")
     write_json(output / "surface-report.json",
-               {**stats, "voxel_m": voxel, "open3d": o3d.__version__})
+               {"colors": None, **stats, "voxel_m": voxel, "open3d": o3d.__version__})
 
 
 def ray_depth(scene, tree, pose, size, params, voxel, faces=None):
@@ -182,8 +253,11 @@ def generate(dataset: Path, output: Path, depth=0, progress=None, session=None):
 if __name__ == "__main__":
     try:
         if sys.argv[1] == "--surface":
+            options = sys.argv[6:]
             surface_only(Path(sys.argv[2]), Path(sys.argv[3]), float(sys.argv[4]), int(sys.argv[5]),
-                         optimize="--optimize" in sys.argv[6:])
+                         optimize="--optimize" in options,
+                         dataset=Path(options[options.index("--colors") + 1])
+                         if "--colors" in options else None)
         else:
             generate(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]),
                      session=Path(sys.argv[4]) if len(sys.argv) > 4 else None,

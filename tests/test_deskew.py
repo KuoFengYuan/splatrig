@@ -3,13 +3,18 @@
 
 import importlib.util
 import math
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from splatrig.geometry import Pose, Trajectory
 
+NUMERIC = all(importlib.util.find_spec(name) for name in ("numpy", "scipy"))
 
-@unittest.skipUnless(all(importlib.util.find_spec(name) for name in ("numpy", "scipy")),
-                     "install the mesh extra")
+
+@unittest.skipUnless(NUMERIC, "install the mesh extra")
 class InertialIntervalsTests(unittest.TestCase):
     start = 1_750_000_000_000_000_071
 
@@ -80,3 +85,95 @@ class InertialIntervalsTests(unittest.TestCase):
         track.max_gap_ns = 30_000_000
         with self.assertRaisesRegex(ValueError, "pose gap"):
             imu_intervals(track, self.imu(range(5)), acceleration_unit="g")
+
+
+class ImuRatePosesTests(unittest.TestCase):
+    """The step that puts IMU-rate poses into a freshly imported trajectory."""
+    start = InertialIntervalsTests.start
+
+    def folders(self, root, rates, *, frame="imu", anchors=(0, 10, 20), angle=lambda t: 0.):
+        from splatrig.session import write_json, write_jsonl
+        trajectory, recording = Path(root) / "trajectory", Path(root) / "lidar"
+        trajectory.mkdir()
+        recording.mkdir()
+        rows = [dict(timestamp_ns=self.start + i * 10_000_000, revision=4,
+                     **Pose((0., 0., 0.), (math.cos(angle(i * .01) / 2), 0., 0.,
+                                           math.sin(angle(i * .01) / 2))).to_dict())
+                for i in anchors]
+        write_jsonl(trajectory / "trajectory.jsonl", rows)
+        write_json(trajectory / "trajectory-source.json",
+                   {"poses": len(rows), "revision": 4, "trajectory_status": "final",
+                    "tracked_frame": frame})
+        write_json(recording / "recording.json", {"imu": {"linear_acceleration_unit": "g"}})
+        write_jsonl(recording / "imu.jsonl",
+                    (dict(timestamp_ns=self.start + i * 10_000_000,
+                          angular_velocity_rad_s=[0., 0., rate], linear_acceleration=[0., 0., 1.])
+                     for i, rate in rates))
+        return trajectory, recording, rows
+
+    def unchanged(self, trajectory, rows):
+        from splatrig.session import read_jsonl
+        self.assertEqual(list(read_jsonl(trajectory / "trajectory.jsonl")), rows)
+        self.assertEqual(sorted(p.name for p in trajectory.iterdir()),
+                         ["trajectory-source.json", "trajectory.jsonl"])
+
+    @unittest.skipUnless(NUMERIC, "install the mesh extra")
+    def test_poses_follow_the_turn_between_anchors_that_stay_where_they_were(self):
+        from splatrig.pipeline import imu_poses
+        from splatrig.session import read_json, read_jsonl
+
+        with tempfile.TemporaryDirectory() as root:
+            # Angle 2*t**2: the turn speeds up, so a straight line between anchors lags.
+            trajectory, recording, rows = self.folders(
+                root, [(i, 4 * i * .01) for i in range(-1, 22, 2)], angle=lambda t: 2 * t * t)
+            straight = Trajectory(rows)
+            report = imu_poses(trajectory, recording)
+            self.assertEqual((report["used"], report["anchors"], report["poses"]), (True, 3, 13))
+            self.assertEqual(list(read_jsonl(trajectory / "anchors.jsonl")), rows)
+            dense = list(read_jsonl(trajectory / "trajectory.jsonl"))
+            self.assertEqual({row["revision"] for row in dense}, {4})
+            self.assertEqual([row for row in dense if row["timestamp_ns"] in straight.times], rows)
+            track, when = Trajectory(dense), self.start + 50_000_000
+            truth = 2 * .05 ** 2
+            angle = lambda pose: 2 * math.atan2(pose.quaternion_wxyz[3], pose.quaternion_wxyz[0])
+            self.assertAlmostEqual(angle(track.at(when)), truth, places=9)
+            self.assertAlmostEqual(angle(straight.at(when)), 2 * truth, places=9)
+            self.assertAlmostEqual(report["max_turn_deg"], math.degrees(truth), places=3)
+            source = read_json(trajectory / "trajectory-source.json")
+            self.assertEqual((source["poses"], source["revision"], source["imu_poses"]),
+                             (13, 4, report))
+
+    @unittest.skipUnless(NUMERIC, "install the mesh extra")
+    def test_an_imu_that_does_not_fit_leaves_the_trajectory_as_it_was(self):
+        from splatrig.deskew import imu_rate_poses
+        from splatrig.pipeline import imu_poses
+
+        still = [(i, 0.) for i in range(21)]
+        swing = [(i, 8. if i % 10 < 5 else -8.) for i in range(21)]  # 23 degrees out and back
+        cases = {"IMU frame": dict(rates=still, frame="lidar"),
+                 "leave the path": dict(rates=swing),
+                 "IMU": dict(rates=still[:15])}
+        for reason, arguments in cases.items():
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as root:
+                trajectory, recording, rows = self.folders(root, **arguments)
+                with self.assertRaisesRegex(ValueError, reason):
+                    imu_rate_poses(trajectory, recording)
+                report = imu_poses(trajectory, recording)
+                self.assertFalse(report["used"])
+                self.assertIn(reason, report["reason"])
+                self.unchanged(trajectory, rows)
+        with tempfile.TemporaryDirectory() as root:
+            trajectory, recording, rows = self.folders(root, still)
+            (recording / "imu.jsonl").unlink()
+            self.assertFalse(imu_poses(trajectory, recording)["used"])
+            self.unchanged(trajectory, rows)
+
+    def test_without_numpy_the_anchors_are_used_and_the_reason_is_reported(self):
+        from splatrig.pipeline import imu_poses
+
+        with tempfile.TemporaryDirectory() as root:
+            trajectory, recording, rows = self.folders(root, [(i, 0.) for i in range(21)])
+            with mock.patch.dict(sys.modules, {"splatrig.deskew": None}):
+                report = imu_poses(trajectory, recording)
+            self.assertEqual(report, {"used": False, "reason": "numpy and scipy are not installed"})
+            self.unchanged(trajectory, rows)

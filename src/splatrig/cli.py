@@ -166,6 +166,8 @@ def parser():
                               "(default: $SPLATRIG_TORCH_PYTHON)")
     process.add_argument("--no-colors", action="store_true",
                          help="Keep map points gray instead of colouring them from the panoramas")
+    process.add_argument("--no-imu-poses", action="store_true",
+                         help="Interpolate between SLAM poses without the LiDAR's IMU")
     process.add_argument("--no-refine", action="store_true",
                          help="Keep the LiDAR poses instead of refining them with COLMAP")
     depths = process.add_mutually_exclusive_group()
@@ -250,6 +252,27 @@ def parser():
     surface.add_argument("--poisson-depth", type=int, default=0, choices=[0, *range(5, 13)])
     surface.add_argument("--optimize", action="store_true",
                          help="Refit the surface and verify openings against timed LiDAR rays")
+    surface.add_argument("--dataset", type=Path,
+                         help="Dataset whose photos colour the vertices (default: the "
+                              "dataset beside a process-capture session)")
+    surface.add_argument("--no-colors", action="store_true",
+                         help="Leave the mesh without vertex colours")
+    texture = commands.add_parser(
+        "texture-mesh", help="Texture a mesh from a dataset's photos (needs texrecon)")
+    texture.add_argument("dataset", type=Path, help="A dataset/ folder from process-capture")
+    texture.add_argument("--surface", type=Path, required=True,
+                         help="Mesh folder from build-surface, or a mesh file in the "
+                              "dataset's coordinates")
+    texture.add_argument("--output", type=Path, required=True, help="New folder for the mesh")
+    texture.add_argument("--max-texture", type=int, default=16384,
+                         help="Largest side of the one texture image, pixels; the pages "
+                              "shrink together to fit")
+    texture.add_argument("--texrecon",
+                         help="mvs-texturing's texrecon program (default: "
+                              "$SPLATRIG_TEXRECON, then PATH)")
+    texture.add_argument("--threads", type=int, help="Threads for texrecon (default: all)")
+    texture.add_argument("--keep-pages", action="store_true",
+                         help="Keep texrecon's own OBJ with its separate texture pages")
     depth = commands.add_parser(
         "add-depth", help="Copy a dataset into a new folder with LiDAR depth maps in depths/")
     depth.add_argument("dataset", type=Path, help="A dataset/ folder from process-capture")
@@ -354,6 +377,7 @@ def main(argv=None):
                                      max_blur_px=args.max_blur,
                                      min_range_m=args.min_range, masks=not args.no_masks,
                                      colors=not args.no_colors, refine=not args.no_refine,
+                                     imu_rate=not args.no_imu_poses,
                                      depth=args.depth, mesh_depth=args.mesh_depth,
                                      poisson_depth=args.poisson_depth,
                                      voxel_m=args.voxel,
@@ -390,7 +414,14 @@ def main(argv=None):
         elif args.command == "build-surface":
             from .depthmaps import build_surface
             report = build_surface(args.session, args.output, voxel=args.voxel,
-                                   poisson_depth=args.poisson_depth, optimize=args.optimize)
+                                   poisson_depth=args.poisson_depth, optimize=args.optimize,
+                                   dataset=args.dataset, colors=not args.no_colors)
+        elif args.command == "texture-mesh":
+            from .texture import texture_mesh
+            report = texture_mesh(
+                args.dataset, args.surface, args.output, texrecon=args.texrecon,
+                limit=args.max_texture, threads=args.threads, keep_pages=args.keep_pages,
+                progress=lambda name: print(f"[{name}]", file=sys.stderr, flush=True))
         elif args.command == "add-depth":
             from .depthmaps import add_depth
             report = add_depth(args.dataset, args.output, mesh=args.mesh_depth, session=args.session,
