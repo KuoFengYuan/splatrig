@@ -272,6 +272,18 @@ def camera_offset_from_imus(camera: dict, lidar: dict, result: dict,
                     "the camera (about 1-3 cm) is not modeled"}
 
 
+def imu_poses(trajectory: Path, recording: Path) -> dict:
+    """IMU-rate poses between the SLAM anchors, or why the anchors stay as they are."""
+    try:
+        from .deskew import imu_rate_poses
+    except ImportError:
+        return {"used": False, "reason": "numpy and scipy are not installed"}
+    try:
+        return imu_rate_poses(trajectory, recording)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        return {"used": False, "reason": str(error) or type(error).__name__}
+
+
 def process_capture(capture, output: Path, *, camera_offset=None,
                     camera_ypr=None, calibration: Path | None = None,
                     video: Path | None = None, gopro_host: str | None = None, every=None,
@@ -283,7 +295,7 @@ def process_capture(capture, output: Path, *, camera_offset=None,
                     max_voxels=2_000_000,
                     rig_radius_m=0.08, person_python=None,
                     glim_domain=73, min_clock_correlation=0.9, require_clock_fit=None,
-                    progress=None) -> dict:
+                    imu_rate=True, progress=None) -> dict:
     """Capture folder from `splatrig live`, or another capture source (see BagCapture)
     -> provisional COLMAP dataset.
 
@@ -298,6 +310,10 @@ def process_capture(capture, output: Path, *, camera_offset=None,
     min_clock_correlation, else from the recorder's start time; with
     require_clock_fit (default: the source's clock_fit_required) the capture is
     refused instead, since the video may not be this capture's.
+    imu_rate=True adds poses at the LiDAR's IMU samples between the SLAM poses, so
+    points and photos follow the hand's motion inside each 0.1 s; without numpy and
+    scipy, or when the IMU does not fit, the SLAM poses are interpolated as before
+    and the reason is recorded.
     progress, if given, is called with the name of each step as it starts.
     """
     from .colorize import colorize, session_panoramas
@@ -362,6 +378,8 @@ def process_capture(capture, output: Path, *, camera_offset=None,
         steps["trajectory"] = import_trajectory(work / "glim-dump/traj_imu.txt",
                                                 work / "trajectory", revision=1,
                                                 status="final", frame="imu")
+        if imu_rate:
+            steps["imu_poses"] = imu_poses(work / "trajectory", work / "lidar")
         trajectory = Trajectory(read_jsonl(work / "trajectory/trajectory.jsonl"))
         step("video")
         if video is None:

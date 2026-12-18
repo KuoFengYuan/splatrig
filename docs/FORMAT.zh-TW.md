@@ -255,6 +255,7 @@ GLIM 的輸入 bag 這時由同樣的幀寫出，這一步仍然需要 ROS 2。
 | `replay` | `points.ply`、`image-poses.jsonl`、`report.json` 與最多 20,000 個抽樣點的 `preview.html` |
 | `export` | 複製影像，在 `sparse/0/` 寫出 [COLMAP](https://colmap.github.io/format.html) 文字與二進位模型。LiDAR 初始模型的觀測軌跡與 POINTS2D 陣列為空。 |
 | 影像位姿 | JSONL 為相機轉世界座標，COLMAP 為世界轉相機座標。`source_image_path` 相對於工作階段，`image_path` 相對於資料集。 |
+| [IMU 取樣率位姿](DEPTH.zh-TW.md#重播前的-imu-插值) | `process-capture` 在 SLAM 位姿之間依 IMU 取樣加入位姿，版本不變。`--no-imu-poses` 只保留 SLAM 位姿。 |
 | COLMAP 微調 | `pose_source: colmap_rig_sfm_aligned_to_lidar`。只保留已定位視圖，在 LiDAR 世界座標合併兩組點。`--no-refine` 保留 LiDAR 位姿。 |
 | 顏色與遮罩 | 全景取色，遮罩為原圖尺寸的 8 位元灰階圖。0 忽略、255 使用。可用 `--no-colors`、`--no-masks` 關閉。 |
 | [深度](DEPTH.zh-TW.md) | `--depth` 投影點雲，`--mesh-depth` 投射光線。`depths/` 儲存 16 位元 PNG 相機 Z 深度，單位公釐，0 表示無效。 |
@@ -267,7 +268,7 @@ GLIM 的輸入 bag 這時由同樣的幀寫出，這一步仍然需要 ROS 2。
 | 工作 | 檔案 | 檢查重點 |
 | --- | --- | --- |
 | `process-capture` | `process.json` | 暫定狀態與原因、`pose_source`、`steps` 和 `seconds_by_stage` |
-| `build-surface` | `surface-report.json` | 位姿版本、可見性、三角形、補面和選用的 `optimization` 統計 |
+| `build-surface` | `surface-report.json` | 位姿版本、可見性、三角形、補面、選用的 `optimization` 統計，以及 `colors`（使用的照片數、已上色和未上色的頂點數；沒有照片時為 `null`） |
 | 網格深度 | `depth-report.json` | 幾何、門檻和逐張影像的有效比例 |
 | `check-alignment` | `alignment.json` 和 `residuals.csv` | 各相機與檢查點的像素誤差 |
 | `train` | `train.json` | 訓練設定、資料集、拍攝位置分組和深度換算 |

@@ -6,6 +6,8 @@ from __future__ import annotations
 import math
 import numpy as np
 import open3d as o3d
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 THREADS = 6
@@ -34,14 +36,99 @@ def point_cloud(points):
     return o3d.geometry.PointCloud(o3d.utility.Vector3dVector(np.ascontiguousarray(points)))
 
 
+def smooth_sheets(means, count, voxel, chunk=40000):
+    """Find cells of a smooth surface that range noise has spread over several layers.
+
+    A plane and then a quadric are fitted to the cells within four voxels, weighted by
+    their returns. Cells within 2.5 residual deviations of a gently bent quadric are on
+    the sheet. A sheet then continues along its planes into the neighbourhoods that are
+    not smooth themselves, up to whatever stands on it. Returns the cells on a sheet, the
+    weakly supported cells just off one, and every cell's position moved along the
+    normal onto its sheet.
+    """
+    radius = 4 * voxel
+    tree = cKDTree(means)
+    padded = np.vstack((means, np.zeros(3)))
+    weight = np.r_[count.astype(np.float64), 0.]
+    on = np.zeros(len(means), bool)
+    sheet = np.zeros(len(means), bool)
+    stray = np.zeros(len(means), bool)
+    spread = np.zeros(len(means))
+    normal = np.zeros((len(means), 3))
+    moved = np.array(means, dtype=np.float64)
+    for start in range(0, len(means), chunk):
+        part = slice(start, start + chunk)
+        # A missing neighbour has the index of the zero-weight padding row.
+        index = tree.query(means[part], k=96, distance_upper_bound=radius, workers=THREADS)[1]
+        w = weight[index]
+        total = w.sum(axis=1)
+        q = padded[index]
+        centre = np.einsum("mk,mkj->mj", w, q) / total[:, None]
+        d = q - centre[:, None]
+        values, axes = np.linalg.eigh(np.einsum("mk,mki,mkj->mij", w, d, d) /
+                                      total[:, None, None])
+        local = np.einsum("mkj,mji->mki", d, axes)
+        h, x, y = local[..., 0], local[..., 1] / radius, local[..., 2] / radius
+        basis = np.stack((np.ones_like(x), x, y, x * x, x * y, y * y), axis=-1)
+        lhs = np.einsum("mk,mki,mkj->mij", w, basis, basis)
+        lhs += 1e-9 * total[:, None, None] * np.eye(6)
+        rhs = np.einsum("mk,mki,mk->mi", w, basis, h)
+        fit = np.einsum("mki,mi->mk", basis, np.linalg.solve(lhs, rhs[..., None])[..., 0])
+        bend = np.sqrt(np.einsum("mk,mk->m", w, fit * fit) / total)
+        noise = np.sqrt(np.einsum("mk,mk->m", w, (h - fit) ** 2) / total)
+        own = h[:, 0] - fit[:, 0]
+        # At least twelve cells spread over two directions, bent less than a sixth of
+        # a voxel, with residuals thinner than three quarters of one. No cell moves
+        # farther than a voxel.
+        smooth = ((index < len(means)).sum(axis=1) >= 12) & (values[:, 1] >= (radius / 6) ** 2)
+        smooth &= (bend <= voxel / 6) & (noise <= .75 * voxel)
+        near = np.abs(own) <= np.minimum(2.5 * noise, voxel) + 1e-6 * voxel
+        sheet[part] = smooth
+        on[part] = smooth & near
+        spread[part] = noise
+        normal[part] = axes[:, :, 0]
+        # The returns of the neighbourhood lie in cells of this size on average. Within
+        # two voxels of the sheet a cell with under half of that is the tail of the
+        # noise; an object there hides the sheet and has the returns itself.
+        typical = np.einsum("mk,mk->m", w, w) / total
+        weak = np.where(np.abs(own) <= 2 * voxel, 0.5, 0.2) * typical
+        stray[part] = smooth & ~near & (count[part] < weak)
+        moved[part] = means[part] - own[:, None] * axes[:, :, 0]
+    seeds, rest = np.flatnonzero(on), np.flatnonzero(~sheet)
+    if len(seeds) and len(rest):
+        # Next to a wall or an object the neighbourhood is not smooth, but the sheet
+        # found beside it still passes underneath. Low things stand there too, so only
+        # the core of the noise joins: a cell within 1.5 deviations and half a voxel
+        # of the planes of three sheet cells in reach, on the plane of the cleanest.
+        tree = cKDTree(moved[seeds])
+        for start in range(0, len(rest), 100000):
+            cells = rest[start:start + 100000]
+            index = tree.query(means[cells], k=48, distance_upper_bound=radius,
+                               workers=THREADS)[1]
+            beside = seeds[np.minimum(index, len(seeds) - 1)]
+            own = np.einsum("mkj,mkj->mk", means[cells][:, None] - moved[beside], normal[beside])
+            fits = (index < len(seeds)) & (
+                np.abs(own) <= np.minimum(1.5 * spread[beside], voxel / 2) + 1e-6 * voxel)
+            joins = np.flatnonzero(fits.sum(axis=1) >= 3)
+            best = np.where(fits[joins], spread[beside[joins]], np.inf).argmin(axis=1)
+            cells = cells[joins]
+            on[cells] = True
+            moved[cells] = means[cells] - own[joins, best, None] * normal[beside[joins, best]]
+    return on, stray, moved
+
+
 def adaptive_samples(origins, ends, visibility, voxel):
-    """Replace supported, nonplanar regions with half-size bins from original returns."""
+    """Thin noisy smooth surfaces to one layer and resample supported, nonplanar
+    regions with half-size bins from original returns."""
     p = ends[visibility.keep]
     o = origins[visibility.keep]
     if len(p) < 12:
         raise ValueError("Too few observations after visibility filtering")
     means, first, group, count = bins(p, voxel)
     keep = neighbourhood(means, voxel)
+    on, stray, flat = smooth_sheets(means, count, voxel)
+    on &= keep
+    stray &= keep
     trusted = visibility.reliable(p)
     repeated = np.bincount(group, weights=trusted) > 0
     # Curvature is the variance perpendicular to the local plane divided by total variance.
@@ -50,10 +137,28 @@ def adaptive_samples(origins, ends, visibility, voxel):
     cloud.estimate_covariances(search)
     eig = np.linalg.eigvalsh(np.asarray(cloud.covariances))
     curved = eig[:, 0] > .025 * eig.sum(axis=1)
-    detail = keep & repeated & curved & (count >= 3)
-    use = keep & ~detail
+    detail = keep & repeated & curved & (count >= 3) & ~on & ~stray
+    use = keep & ~detail & ~on & ~stray
     points, eyes = means[use], o[first[use]]
     good = repeated[use]
+    sheet_samples = 0
+    if on.any():
+        # Layers of one surface land in the same bin once they are on its quadric.
+        thin, lead, layer, size = bins(flat[on], voxel)
+        # A surface along a bin boundary still falls on both sides of it.
+        pairs = cKDTree(thin).query_pairs(voxel / 3, output_type="ndarray")
+        if len(pairs):
+            link = coo_matrix((np.ones(len(pairs), bool), pairs.T), shape=(len(thin),) * 2)
+            _, label = connected_components(link, directed=False)
+            _, lead_of, label = np.unique(label, return_index=True, return_inverse=True)
+            total = np.bincount(label, weights=size)
+            thin = np.column_stack([np.bincount(label, weights=x * size) / total
+                                    for x in thin.T])
+            lead, layer = lead[lead_of], label[layer]
+        sheet_samples = len(thin)
+        points = np.concatenate((points, thin))
+        eyes = np.concatenate((eyes, o[first[on]][lead]))
+        good = np.r_[good, np.bincount(layer, weights=repeated[on]) > 0]
     if detail.any():
         take = detail[group]
         fine, first, sub, _ = bins(p[take], voxel / 2)
@@ -64,8 +169,11 @@ def adaptive_samples(origins, ends, visibility, voxel):
     if visibility.windows < 2:
         good[:] = True
     stats = {**visibility.stats(), "coarse_cells": len(means),
-             "isolated_cells": int((~keep).sum()), "detail_cells": int(detail.sum()),
-             "fine_samples": int(len(points) - use.sum()), "fine_voxel_m": voxel / 2,
+             "isolated_cells": int((~keep).sum()), "sheet_cells": int(on.sum()),
+             "sheet_samples": sheet_samples, "sheet_outlier_cells": int(stray.sum()),
+             "detail_cells": int(detail.sum()),
+             "fine_samples": int(len(points) - use.sum() - sheet_samples),
+             "fine_voxel_m": voxel / 2,
              "trusted_samples": int(good.sum())}
     return points, eyes, good, stats
 

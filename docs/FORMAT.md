@@ -289,6 +289,7 @@ odometry poses, the points form the sharpest map at the recorded timestamps, and
 | `replay` | `points.ply`, `image-poses.jsonl`, `report.json` and `preview.html` with up to 20,000 samples |
 | `export` | Copies images and writes [COLMAP](https://colmap.github.io/format.html) text and binary models under `sparse/0/`. The LiDAR seed has empty tracks and POINTS2D arrays. |
 | Image poses | Camera-to-world in JSONL, world-to-camera in COLMAP. `source_image_path` is relative to the session, `image_path` to the dataset. |
+| [IMU-rate poses](DEPTH.md#imu-interpolation-before-replay) | `process-capture` adds poses at IMU samples between the SLAM poses, under the same revision. `--no-imu-poses` keeps the SLAM poses only. |
 | COLMAP refinement | `pose_source: colmap_rig_sfm_aligned_to_lidar`. Keeps registered views and combines COLMAP and LiDAR points in the LiDAR world. `--no-refine` keeps LiDAR poses. |
 | Colours and masks | Panorama colours and 8-bit masks at photo resolution. 0 ignores a pixel, 255 uses it. Disable with `--no-colors` and `--no-masks`. |
 | [Depth](DEPTH.md) | `--depth` projects points. `--mesh-depth` casts rays. Both write 16-bit PNG camera Z in millimetres to `depths/`. Zero is invalid. |
@@ -302,7 +303,7 @@ See [dataset quality steps](HARDWARE.md#dataset-quality-steps).
 | Job | File | What to inspect |
 | --- | --- | --- |
 | `process-capture` | `process.json` | Provisional status and reasons, `pose_source`, `steps` and `seconds_by_stage` |
-| `build-surface` | `surface-report.json` | Pose revision, visibility, triangles, patches and optional `optimization` statistics |
+| `build-surface` | `surface-report.json` | Pose revision, visibility, triangles, patches, optional `optimization` statistics and `colors` (photos used, coloured and uncoloured vertices; `null` without photos) |
 | Mesh depth | `depth-report.json` | Geometry, thresholds and valid fraction for each image |
 | `check-alignment` | `alignment.json` and `residuals.csv` | Per-camera and per-landmark error in pixels |
 | `train` | `train.json` | Trainer settings, dataset, capture split and depth conversion |

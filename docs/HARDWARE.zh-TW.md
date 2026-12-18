@@ -78,11 +78,14 @@ mkdir -p ~/.config/splatrig
 ```sh
 export SPLATRIG_COLMAP=/path/to/colmap
 export SPLATRIG_LICHTFELD=/path/to/LichtFeld-Studio
+export SPLATRIG_TEXRECON=/path/to/texrecon
 export SPLATRIG_TORCH_PYTHON=/path/to/python
 ```
 
 - [COLMAP](https://colmap.github.io/) 4 搭配 CUDA 可做影像位姿精修。沒有可用的 COLMAP 時保留 LiDAR 位姿。
 - [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio) 的 CUDA 版本提供訓練與評分。沒有安裝時仍可匯出資料集。
+- [mvs-texturing](https://github.com/nmoehrle/mvs-texturing) 的 `texrecon` 用來[為網格貼圖](USAGE.zh-TW.md#為網格貼圖)。
+  依它的 README 用 CMake 編譯，需要 libpng、libjpeg、libtiff 和 TBB。
 - 人物遮罩需要安裝 PyTorch 和 torchvision 的 Python。要使用更精細的輪廓，可在同一個環境安裝 SAM 2.1。
 
 ```sh
@@ -521,7 +524,8 @@ yaw 轉向 +Y、pitch 向上、roll 繞前方軸。兩種方式在獨立驗證�
 <summary>處理階段、時鐘擬合與 MAX2 解碼</summary>
 
 1. 匯入帶時間戳記的點和 IMU 資料、建立 GLIM bag 與設定，預設在 ROS domain 73
-   離線執行 GLIM，再匯入 `traj_imu.txt`。
+   離線執行 GLIM，再匯入 `traj_imu.txt`。接著在 SLAM 位姿之間加入
+   [IMU 取樣率位姿](DEPTH.zh-TW.md#重播前的-imu-插值)，`--no-imu-poses` 可關閉。
 2. 下載唯一新增的 MAX2 `.360` 檔，或以 `--video` 指定本機檔案。錄影時無法下載。
    若收到的資料短於相機宣告的 `Content-Length`，會移除不完整檔案並報錯。下載時請讓相機保持喚醒。
 3. 角速度相關係數預設達 0.9 時採用陀螺儀估出的時間差。未達標時，若來源允許，

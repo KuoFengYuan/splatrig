@@ -48,7 +48,7 @@ The demo uses `points.jsonl`, so this builds `mesh-depth/surface.ply` and
 
 Use a [binary session](FORMAT.md#session-files) with `points.bin`, `trajectory.jsonl`,
 `capture-meta.json`, `rig.json` and `clock.json`. The poses must cover all returns.
-No photos are required.
+Photos are optional. They only colour the mesh.
 
 ```sh
 python -m pip install -e '.[mesh]'
@@ -59,6 +59,16 @@ splatrig build-surface runs/scan/session --voxel 0.03 --optimize \
 Open `surface.ply` for triangles and `points.ply` for samples. Check `surface-report.json`
 for `provisional` and `optimization`. For a [baseline](DEPTH.md#refine-a-standalone-mesh),
 omit `--optimize` and change the output path.
+
+The mesh carries vertex colours when the session has photos. A session from
+`process-capture` uses the `dataset/` folder beside it. Name another one with
+`--dataset`, or pass `--no-colors` for a mesh without colour.
+
+- Each vertex takes the weighted mean of the photos that see it. Near and
+  head-on photos count most.
+- Masked pixels, hidden vertices and the back of a surface give no colour.
+- Vertices no photo sees are mid grey. `colors` in the report counts them.
+- A dataset with another pose revision is refused.
 
 <details>
 <summary>Try this on the synthetic room</summary>
@@ -187,6 +197,30 @@ splatrig evaluate runs/scan/splat --dataset runs/scan/dataset
 Add `--replace` to replace an existing report on success.
 
 </details>
+
+## Texture a mesh
+
+Vertex colours are the default and need no extra tool. A texture is an optional
+step for colour finer than the vertices hold. It needs `.[mesh]` and `texrecon` from
+[mvs-texturing](HARDWARE.md#optional-tools). Finish pose refinement first.
+
+```sh
+splatrig texture-mesh runs/scan/dataset --surface runs/scan/mesh \
+  --output runs/scan/textured
+```
+
+`texrecon` picks one photo for each face and levels the colour across seams. It
+writes many texture pages. SplatRig packs them into one image, so the folder
+holds `mesh.obj`, `mesh.mtl` and one `mesh.jpg`.
+
+- Masked pixels of the photos are not used.
+- Pages shrink together when they exceed `--max-texture` pixels on a side
+  (default 16384). `texture.json` gives the scale as `page_scale`.
+- Faces no photo shows stay in the mesh without colour.
+- `--keep-pages` keeps the original pages and their OBJ in `pages/`.
+
+The colours are as provisional as the dataset's poses and timing. Where the mesh
+is wrong, such as glass, the photo lands on the wrong surface.
 
 ## Find your results
 

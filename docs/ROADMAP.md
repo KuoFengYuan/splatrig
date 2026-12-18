@@ -13,7 +13,7 @@ commands and the [test record](LOCAL_TESTS.md) for the scope of each trial.
 | Acquisition | Local console, device checks, recording, MAX2 preview, live GLIM route, map and coverage hints | Live motion and coverage are predictions. The preview has its own timing. |
 | Import | Livox bags, timed binary returns, datagram conversion and a capture source interface | Available media, clock evidence and calibration depend on the recorder. |
 | Processing | Offline GLIM, guided gyro calibration, MAX2 decoding, motion and exposure based selection, PINHOLE views and masks | The processed dataset retains provisional timing and mount status. |
-| Geometry | Pose-aware replay, COLMAP export and optional refinement, LiDAR-only mesh, visibility filtering and fixed-pose mesh fitting | Fitting can leave openings. IMU interpolation is a separate Python API. |
+| Geometry | Pose-aware replay, COLMAP export and optional refinement, LiDAR-only mesh, visibility filtering and fixed-pose mesh fitting | Fitting can leave openings. IMU interpolation runs in `process-capture`. Other sessions use the Python API. |
 | Training | External LichtFeld Studio, optional projected or mesh depth, position holdouts, scoring and a local report | Depth is off by default. A shared map can include data from held-out positions. |
 
 ## Next validation work

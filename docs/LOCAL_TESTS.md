@@ -4,6 +4,110 @@
 
 Each measurement applies to the listed setup. See the [user guide](USAGE.md) for current commands.
 
+## Vertex colours on the mesh, 2026-12-18
+
+With the mesh extra installed, 287 tests passed. `build-surface` now colours the
+vertices from the photos of the dataset beside the session.
+
+- On the rerun session below, `build-surface --optimize` with colours took 159 s
+  and 4.6 GB. It used 1,088 photos and coloured 1.50 of 1.94 million vertices.
+- In a sample of the vertices left grey, half are hidden behind other surface in
+  every photo, 30% are only seen from behind, 18% only at under 9 degrees from
+  the surface and 1% only on masked pixels.
+- Seen from 68 photo positions, 1.8% of the mesh pixels touch a triangle with a
+  grey vertex and 0.3% lie on an all-grey triangle.
+- Rendered from the poses of four photos, the colours differ from the photos by
+  18.8 to 24.1 dB PSNR. The textured mesh below gave 15.7 to 19.2 dB on the
+  same four views, with finer detail.
+
+The mesh has 48 fewer triangles than the earlier build of the same session, so
+the build is not exactly repeatable. Colour accuracy was not measured apart from
+these four views.
+
+## Textured mesh, 2026-12-18
+
+With the mesh extra and `texrecon` installed, 282 tests passed. One of them runs
+`texrecon` on a synthetic plane seen by two cameras and finds the photos'
+colours on it. Without `texrecon` that test is skipped.
+
+- `texture-mesh` ran on the rerun dataset and mesh below: 1,088 photos, 422 of
+  them with masked pixels, and 3.74 million triangles. `texrecon` took 198 s
+  and wrote 433 texture pages. Packing them into one 15,196 by 16,384 image
+  took 12 s, with the pages scaled by 0.93.
+- Rendered from the poses of four photos, the textured mesh covers 98% to 100%
+  of each view. Ceiling tiles and lights fall where the photos have them.
+- Around frosted glass the mesh itself is broken, and the photos land on the
+  fragments. Texturing does not repair geometry.
+
+Only four views were compared with their photos, by eye. No independent
+measure of texture alignment was made.
+
+## IMU-rate poses and fewer bumps, 2026-12-18
+
+With the mesh extra installed, 275 tests passed. The same recorded session was
+used, with its stored SLAM trajectory and LiDAR recording. The complete
+processing was then rerun from the recorded datagrams and video.
+
+- The IMU step turned 1,725 SLAM poses into 36,315. The added poses differ from
+  straight interpolation by 0.5 mm at the median and 2.6 mm at most, and by
+  0.16° at the median and 1.19° at most. The SLAM poses are unchanged.
+- With these poses and the earlier surface step, returns within a 5 s block lie
+  thinner on the floor (8.1 mm to 7.1 mm) and the ceiling (10.6 mm to 9.8 mm).
+  The held-out median range error went from 18.5 mm to 17.7 mm overall and from
+  24.4 mm to 20.4 mm on the floor. The 90th percentile went from 148 mm to 134 mm.
+- The surface step then gained the stricter rule for weak cells and the
+  continuation next to walls and objects. Cells on a surface rose from 609,479
+  to 758,756 of 1,093,887, dropped cells from 108,952 to 130,955. Fine samples
+  fell from 640,488 to 165,707 and triangles from 5.47 million to 3.87 million.
+- The area-weighted median face tilt fell from 5.0° to 2.8° on the floor, from
+  9.3° to 3.4° on the ceiling and from 29.3° to 19.9° at desk height. The floor
+  area tilted more than 15° fell from 26% to 17%.
+- Bumps were counted on height maps with a 5 mm grid: patches more than 6 mm
+  from the median height within 15 cm, in open parts of a 6 m square. They fell
+  from 22.2 to 6.7 per m² on the floor and from 39.5 to 11.3 per m² on the ceiling.
+- Held out as before, the median range error went from 17.7 mm to 16.6 mm
+  overall and from 20.9 mm to 18.0 mm on the ceiling. Objects and walls stayed
+  at 12.2 mm and 12.1 mm, with the 90th percentile at 141 mm and 145 mm. Just
+  above the floor, rays within 3 cm went from 48.1% to 47.3%.
+
+- The rerun took 498 s with the frame spacing of the first dataset. GLIM gave
+  1,725 poses up to 12 mm from the first run's, and the IMU step again made
+  36,315. COLMAP registered 1,088 of 1,088 views at 0.84 px, against 0.85 px.
+  The coloured map has 1,716,261 voxels of 3 cm, against 1,815,416.
+- `build-surface --optimize` on the new session gave 3.74 million triangles.
+  Against the mesh of the first run, built before both surface changes, the
+  median tilt went from 15.1° to 2.8° on the floor and from 32.2° to 2.7° on
+  the ceiling, and bumps from 144 to 7 per m² and from 200 to 12 per m².
+- A scene trained for 30,000 steps on all 1,088 photos scored 30.58 dB PSNR,
+  0.949 SSIM and 0.212 LPIPS on those photos. The first dataset gave 30.53 dB,
+  0.949 and 0.213 with the same settings. Each was trained once and other
+  frames were selected, so this shows no difference.
+
+Low relief next to a surface is flattened, which the held-out figures show. Part of
+the ceiling has returns about 3 cm apart between passes with either set of
+poses, and the surface keeps that step. This is one scan checked against its
+own returns. Independent dimensions remain pending.
+
+## Thinned smooth surfaces, 2026-12-18
+
+With the mesh extra installed, 272 tests passed. One recorded LiDAR session with
+provisional inputs (27.8 million returns, first pose revision) was rebuilt with
+`build-surface --voxel 0.03 --optimize`, with the step switched off and on.
+
+- 581,593 of 1,103,802 cells moved onto local quadrics and merged into 325,093
+  samples. 113,836 weakly supported cells were dropped. Fine samples fell
+  from 3.05 million to 0.63 million and triangles from 8.24 million to 5.06 million.
+- Inside a 10 m square around the path, the area-weighted median face tilt
+  fell from 15.0° to 5.6° on the floor and from 31.9° to 5.8° on the ceiling.
+  27% of the floor area still tilts more than 15°. Isolated bumps remain.
+- Surfaces built from alternate 5 s blocks were scored on rays from the other
+  blocks. The median range error went from 19.9 mm to 18.5 mm overall, from
+  23.9 mm to 25.3 mm on the floor and from 14.9 mm to 12.6 mm on objects and
+  walls. The 90th percentile went from 143 mm to 148 mm.
+
+This is one scan checked against its own returns. It shows a smoother surface
+and no measured gain in accuracy. Independent dimensions remain pending.
+
 ## Standalone mesh and offline checks, 2026-12-17
 
 With the mesh extra installed, 266 tests passed on

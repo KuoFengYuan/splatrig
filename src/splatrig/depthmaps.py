@@ -224,9 +224,26 @@ def scan_session(dataset):
     return None
 
 
-def build_surface(session: Path, output: Path, *, voxel=0.03, poisson_depth=0, optimize=False):
-    """Reconstruct a standalone surface, including sessions without cameras."""
+def session_dataset(session):
+    """The photos of a session in the standard process-capture layout."""
+    dataset = session.parent / "dataset"
+    if (session.name == "session" and (session.parent / "process.json").is_file()
+            and (dataset / "image-poses.jsonl").is_file()):
+        return dataset
+    return None
+
+
+def build_surface(session: Path, output: Path, *, voxel=0.03, poisson_depth=0, optimize=False,
+                  dataset=None, colors=True):
+    """Reconstruct a standalone surface, including sessions without cameras. Vertices
+    take their colour from the session's dataset photos when there are any."""
     from .export import new_output
+    if dataset is not None and not colors:
+        raise ValueError("A dataset is only used for vertex colours")
+    if colors and dataset is None:
+        dataset = session_dataset(session)
+    if dataset is not None and not (dataset / "image-poses.jsonl").is_file():
+        raise ValueError(f"{dataset} is not a SplatRig dataset folder")
     if not math.isfinite(voxel) or voxel <= 0:
         raise ValueError("Expected a positive voxel size")
     if type(poisson_depth) is not int or (poisson_depth and not 5 <= poisson_depth <= 12):
@@ -235,6 +252,8 @@ def build_surface(session: Path, output: Path, *, voxel=0.03, poisson_depth=0, o
         arguments = ["--surface", session, work, voxel, poisson_depth]
         if optimize:
             arguments.append("--optimize")
+        if dataset is not None:
+            arguments += ["--colors", dataset.resolve()]
         _mesh_worker(arguments)
         report = json.loads((work / "surface-report.json").read_text(encoding="utf-8"))
     return {**report, "output": str(output.resolve())}
